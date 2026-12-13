@@ -1,0 +1,5 @@
+/target/
+.atto/
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

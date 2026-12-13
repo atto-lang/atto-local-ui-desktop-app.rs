@@ -1,0 +1,38 @@
+[package]
+name = "atto-local-ui"
+version = "0.1.0"
+edition = "2021"
+publish = false
+default-run = "atto-locald"
+
+[features]
+default = []
+browser-preview = ["dep:axum", "dep:maud"]
+
+[[bin]]
+name = "atto-local-ui"
+path = "src/main.rs"
+required-features = ["browser-preview"]
+
+[[test]]
+name = "real_index"
+path = "tests/real_index.rs"
+required-features = ["browser-preview"]
+
+[dependencies]
+flags2env = { git = "https://github.com/flags-2-env/flags-2-env", rev = "0b3d43152662f61cccd277078c18c07c9031627e" }
+tempfile = "3"
+interprocess = { version = "=2.4.4", features = ["tokio"] }
+axum = { version = "0.8", optional = true }
+maud = { version = "0.27", features = ["axum"], optional = true }
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "process", "io-util", "time", "sync"] }
+rusqlite = { version = "0.32", features = ["bundled", "hooks"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+uuid = { version = "1", features = ["v4"] }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }

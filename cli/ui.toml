@@ -1,0 +1,11 @@
+[flags.db]
+env = "ATTO_UI_DB"
+aliases = ["db"]
+type = "string"
+help = "Existing static index database"
+
+[flags.index]
+env = "ATTO_UI_INDEX"
+aliases = ["index"]
+type = "string"
+help = "Installed atto-index executable"
