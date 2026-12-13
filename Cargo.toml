@@ -6,6 +6,8 @@ publish = false
 default-run = "atto-local-ui"
 
 [dependencies]
+flags2env = { git = "https://github.com/flags-2-env/flags-2-env", rev = "0b3d43152662f61cccd277078c18c07c9031627e" }
+tempfile = "3"
 interprocess = { version = "=2.4.4", features = ["tokio"] }
 axum = "0.8"
 maud = { version = "0.27", features = ["axum"] }
@@ -17,4 +19,3 @@ uuid = { version = "1", features = ["v4"] }
 
 [dev-dependencies]
 tower = { version = "0.5", features = ["util"] }
-tempfile = "3"

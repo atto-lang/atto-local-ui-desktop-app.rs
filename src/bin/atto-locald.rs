@@ -10,17 +10,14 @@ use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::Semaphore, time::{sleep, ti
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
-fn required(key: &str) -> Result<String> {
-    Ok(std::env::var(key)?)
-}
-
 #[tokio::main]
 async fn main() -> Result<()> {
-    let log = PathBuf::from(required("ATTO_LOCALD_LOG")?).canonicalize()?;
-    if !log.is_file() { return Err("log must be an existing regular file".into()); }
-    let db = PathBuf::from(required("ATTO_LOCALD_DB")?);
-    let socket = required("ATTO_LOCALD_SOCKET")?;
-    let token = required("ATTO_LOCALD_TOKEN")?;
+    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET"])? else { return Ok(()); };
+    let log = PathBuf::from(config.required("ATTO_LOCALD_LOG")?).canonicalize()?;
+    if !log.is_file() && !log.is_dir() { return Err("log must be an existing file or spool directory".into()); }
+    let db = PathBuf::from(config.required("ATTO_LOCALD_DB")?);
+    let socket = config.required("ATTO_LOCALD_SOCKET")?;
+    let token = std::env::var("ATTO_LOCALD_TOKEN")?;
     if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("ATTO_LOCALD_TOKEN must be 32 random hexadecimal characters".into());
     }
@@ -28,7 +25,7 @@ async fn main() -> Result<()> {
     // Never overwrite a socket owned by another running process.
     let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
     // Initialize before accepting any replay clients.
-    telemetry::ingest(&db, &log)?;
+    telemetry::ingest_spool(&db, &log)?;
     let token = Arc::new(token.into_bytes());
     let permits = Arc::new(Semaphore::new(8));
     let ingest_db = db.clone();
@@ -36,7 +33,7 @@ async fn main() -> Result<()> {
         loop {
             let log = log.clone();
             let db = ingest_db.clone();
-            tokio::task::spawn_blocking(move || telemetry::ingest(&db, &log)).await??;
+            tokio::task::spawn_blocking(move || telemetry::ingest_spool(&db, &log)).await??;
             sleep(Duration::from_millis(250)).await;
         }
         #[allow(unreachable_code)]

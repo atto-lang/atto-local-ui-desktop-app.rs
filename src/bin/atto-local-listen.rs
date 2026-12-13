@@ -4,10 +4,11 @@ use std::io::Write;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let socket = std::env::var("ATTO_LOCALD_SOCKET")?;
+    let Some(config) = atto_local_ui::config::Config::load("atto-local-listen", include_str!("../../cli/listen.toml"), &["ATTO_LOCALD_SOCKET", "ATTO_LOCALD_AFTER"])? else { return Ok(()); };
+    let socket = config.required("ATTO_LOCALD_SOCKET")?;
     let token = std::env::var("ATTO_LOCALD_TOKEN")?;
     if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("invalid token".into()); }
-    let cursor = std::env::var("ATTO_LOCALD_AFTER").unwrap_or_else(|_| "0".into()).parse::<u64>()?;
+    let cursor = config.get("ATTO_LOCALD_AFTER").unwrap_or_else(|| "0".into()).into_string().map_err(|_| "invalid cursor")?.parse::<u64>()?;
     let mut stream = Stream::connect(socket.as_str().to_fs_name::<GenericFilePath>()?).await?;
     stream.write_all(token.as_bytes()).await?;
     stream.write_all(&cursor.to_be_bytes()).await?;

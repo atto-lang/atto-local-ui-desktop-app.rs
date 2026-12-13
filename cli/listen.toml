@@ -1,0 +1,11 @@
+[flags.socket]
+env = "ATTO_LOCALD_SOCKET"
+aliases = ["socket"]
+type = "string"
+help = "Private local IPC endpoint"
+
+[flags.after]
+env = "ATTO_LOCALD_AFTER"
+aliases = ["after"]
+type = "string"
+help = "Last applied record ID"

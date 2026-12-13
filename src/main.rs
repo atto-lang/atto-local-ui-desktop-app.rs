@@ -3,12 +3,13 @@ use atto_local_ui::{app, AppState};
 use tokio::net::TcpListener;
 
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
-    let db = PathBuf::from(std::env::var_os("ATTO_UI_DB").unwrap_or_else(|| ".atto/index/static.sqlite".into())).canonicalize()?;
+async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
+    let Some(config) = atto_local_ui::config::Config::load("atto-local-ui", include_str!("../cli/ui.toml"), &["ATTO_UI_DB", "ATTO_UI_INDEX"])? else { return Ok(()); };
+    let db = PathBuf::from(config.get("ATTO_UI_DB").unwrap_or_else(|| ".atto/index/static.sqlite".into())).canonicalize()?;
     if !db.is_file() {
         return Err("ATTO_UI_DB must name an existing regular file".into());
     }
-    let index = match std::env::var_os("ATTO_UI_INDEX") {
+    let index = match config.get("ATTO_UI_INDEX") {
         Some(path) => {
             let path = PathBuf::from(path).canonicalize()?;
             if !path.is_file() {

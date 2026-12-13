@@ -2,7 +2,7 @@
 use rusqlite::{params, Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{fs::File, io::{BufRead, BufReader, Read, Seek, SeekFrom}, path::Path, time::Duration};
+use std::{fs::File, io::{BufRead, BufReader, Read, Seek, SeekFrom}, path::{Path, PathBuf}, time::Duration};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const MAX_LINE: u64 = 16 * 1024;
@@ -44,7 +44,7 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
             let objects: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'", [], |r| r.get(0))?;
             if objects != 0 { return Err("not a dedicated telemetry database".into()); }
             tx.execute_batch("PRAGMA application_id=1096045644;
-                CREATE TABLE spool_cursor(singleton INTEGER PRIMARY KEY CHECK(singleton=1), path TEXT NOT NULL, offset INTEGER NOT NULL);
+                CREATE TABLE spool_cursor(path TEXT PRIMARY KEY, offset INTEGER NOT NULL);
                 CREATE TABLE telemetry(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);")?;
         } else if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
         tx.commit()?;
@@ -52,9 +52,10 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     let path = log.to_str().ok_or("log path must be UTF-8")?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
-    tx.execute("INSERT OR IGNORE INTO spool_cursor VALUES(1, ?1, 0)", [path])?;
-    let (saved, mut offset): (String, i64) = tx.query_row("SELECT path,offset FROM spool_cursor WHERE singleton=1", [], |r| Ok((r.get(0)?,r.get(1)?)))?;
-    if saved != path || offset < 0 { return Err("spool identity mismatch".into()); }
+    tx.execute("INSERT OR IGNORE INTO spool_cursor VALUES(?1, 0)", [path])?;
+    let mut offset: i64 = tx.query_row("SELECT offset FROM spool_cursor WHERE path=?1", [path], |r| r.get(0))?;
+    if offset < 0 { return Err("spool identity mismatch".into()); }
+    if !std::fs::symlink_metadata(log)?.file_type().is_file() { return Err("spool must be a regular file, not a symlink".into()); }
     let mut file = File::open(log)?;
     if !file.metadata()?.is_file() || file.metadata()?.len() < offset as u64 {
         return Err("spool truncated or not a regular file; rotation is unsupported in v0".into());
@@ -69,13 +70,33 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
         if bytes.last() != Some(&b'\n') { break; } // uncommitted tail; retry next poll
         let body = match decode(&bytes) {
             Some(event) => json!({"type":"event","event":event}),
-            None => json!({"type":"rejected","offset":offset,"reason":"invalid event schema"}),
+            None => json!({"type":"rejected","offset":offset,"source":path,"reason":"invalid event schema"}),
         };
         tx.execute("INSERT INTO telemetry(body) VALUES(?1)", [body.to_string()])?;
         offset = offset.checked_add(n as i64).ok_or("offset overflow")?;
     }
-    tx.execute("UPDATE spool_cursor SET offset=?1 WHERE singleton=1", [offset])?;
+    tx.execute("UPDATE spool_cursor SET offset=?1 WHERE path=?2", params![offset,path])?;
     tx.commit()?;
+    Ok(())
+}
+
+/// Each producer owns its own append-only file. Rotation uses a new, unique
+/// filename; old segments must remain until a future explicit retention protocol.
+pub fn ingest_spool(db: &Path, root: &Path) -> Result<()> {
+    if root.is_file() { return ingest(db, root); }
+    let mut paths: Vec<PathBuf> = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        let path = entry.path();
+        if path.extension().and_then(|s| s.to_str()) != Some("jsonl") { continue; }
+        if !entry.file_type()?.is_file() { return Err("non-regular JSONL spool entry".into()); }
+        paths.push(path);
+        if paths.len() > 128 { return Err("spool segment limit exceeded".into()); }
+    }
+    paths.sort();
+    // Initialize an empty directory without inventing a producer record.
+    if paths.is_empty() { return Err("spool directory must contain at least one JSONL segment".into()); }
+    for path in paths { ingest(db, &path)?; }
     Ok(())
 }
 
@@ -126,6 +147,24 @@ mod tests {
         File::create(&log).unwrap();
         assert!(ingest(&db, &log).is_err());
         assert_eq!(replay(&db, 0).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn independent_segment_cursors_and_rotation() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("events.sqlite");
+        let a = dir.path().join("a-001.jsonl");
+        let b = dir.path().join("b-001.jsonl");
+        std::fs::write(&a, "invalid\npartial").unwrap();
+        std::fs::write(&b, "invalid\n").unwrap();
+        ingest_spool(&db, dir.path()).unwrap();
+        assert_eq!(replay(&db, 0).unwrap().len(), 2);
+        ingest_spool(&db, dir.path()).unwrap();
+        assert_eq!(replay(&db, 0).unwrap().len(), 2);
+        std::fs::OpenOptions::new().append(true).open(&a).unwrap().write_all(b"\n").unwrap();
+        std::fs::write(dir.path().join("a-002.jsonl"), "invalid\n").unwrap();
+        ingest_spool(&db, dir.path()).unwrap();
+        assert_eq!(replay(&db, 0).unwrap().len(), 4);
     }
 
     #[test]

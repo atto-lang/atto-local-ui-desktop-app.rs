@@ -12,7 +12,7 @@ ATTO_UI_INDEX=/absolute/path/to/atto-index \
 cargo run --release
 ```
 
-Open the private URL printed to stderr. Defaults: .atto/index/static.sqlite in the current directory and atto-index on the operator's PATH. Ctrl-C stops the server. Configuration is environment-only in this bootstrap; formal launcher and flags-2-env integration are future work. No automatic indexing or compiler invocation by the UI.
+Open the private URL printed to stderr. Defaults: .atto/index/static.sqlite in the current directory and atto-index on the operator's PATH. Ctrl-C stops the server. The pinned bundled flags2env parser accepts --db and --index (explicit CLI overrides environment). Formal launcher registration and installed behavior remain unqualified. No automatic indexing or compiler invocation by the UI.
 
 ## Architecture
 
@@ -30,3 +30,5 @@ The session URL is a bearer capability for the browser session, not OS-user auth
 HTMX upstream: https://github.com/bigskysoftware/htmx/tree/v2.0.11 ; license in assets/HTMX-LICENSE.txt.
 
 Organization policy: [AGENTS.md](https://github.com/atto-lang/.github/blob/main/AGENTS.md).
+
+Daemon accepts one log or a directory of separate producer JSONL segments. See [daemon design](docs/LOCAL_DAEMON.md) and [qualification](docs/QUALIFICATION.md).

@@ -1,3 +1,4 @@
+pub mod config;
 mod index;
 mod views;
 
