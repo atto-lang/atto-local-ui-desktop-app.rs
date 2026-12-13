@@ -50,6 +50,7 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
         tx.commit()?;
     }
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
+    atto_local_ui::process_registry::init(&conn)?;
     let path = log.to_str().ok_or("log path must be UTF-8")?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute("INSERT OR IGNORE INTO spool_cursor VALUES(?1, 0)", [path])?;
@@ -69,7 +70,12 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
         if n as u64 > MAX_LINE { return Err("oversized spool line; ingestion halted".into()); }
         if bytes.last() != Some(&b'\n') { break; } // uncommitted tail; retry next poll
         let body = match decode(&bytes) {
-            Some(event) => json!({"type":"event","event":event}),
+            Some(event) => {
+                let admitted = if matches!(&event.kind,Kind::Lifecycle) {
+                    Some(atto_local_ui::process_registry::apply(&tx,&event.instance,event.pid,event.seq,&event.data)?)
+                } else { None };
+                json!({"type":"event","event":event,"lifecycle_admitted":admitted})
+            },
             None => json!({"type":"rejected","offset":offset,"source":path,"reason":"invalid event schema"}),
         };
         tx.execute("INSERT INTO telemetry(body) VALUES(?1)", [body.to_string()])?;
@@ -97,6 +103,16 @@ pub fn ingest_spool(db: &Path, root: &Path) -> Result<()> {
     // Initialize an empty directory without inventing a producer record.
     if paths.is_empty() { return Err("spool directory must contain at least one JSONL segment".into()); }
     for path in paths { ingest(db, &path)?; }
+    Ok(())
+}
+
+pub fn reconcile_processes(db: &Path, after: &mut String) -> Result<()> {
+    let mut conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(Duration::from_millis(250))?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;")?;
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+    atto_local_ui::process_registry::reconcile(&mut conn,after)?;
     Ok(())
 }
 

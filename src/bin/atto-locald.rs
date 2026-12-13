@@ -31,10 +31,15 @@ async fn main() -> Result<()> {
     let permits = Arc::new(Semaphore::new(8));
     let ingest_db = db.clone();
     let mut ingest = tokio::spawn(async move {
+        let mut after = String::new();
         loop {
             let log = log.clone();
             let db = ingest_db.clone();
-            tokio::task::spawn_blocking(move || telemetry::ingest_spool(&db, &log)).await??;
+            after = tokio::task::spawn_blocking(move || {
+                telemetry::ingest_spool(&db,&log)?;
+                telemetry::reconcile_processes(&db,&mut after)?;
+                Ok::<_, Box<dyn std::error::Error + Send + Sync>>(after)
+            }).await??;
             sleep(Duration::from_millis(250)).await;
         }
         #[allow(unreachable_code)]
