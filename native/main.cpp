@@ -8,6 +8,7 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QJsonArray>
+#include <QTimer>
 #include <QDir>
 #include <QFileInfo>
 
@@ -19,6 +20,9 @@ class EventBridge final : public QObject {
     Q_PROPERTY(QString processNotice READ processNotice NOTIFY processNoticeChanged)
 public:
     explicit EventBridge(QObject *parent = nullptr) : QObject(parent) {
+        snapshotExpiry.setSingleShot(true);
+        snapshotExpiry.setInterval(12000);
+        connect(&snapshotExpiry,&QTimer::timeout,this,[this] { clearProcesses(); });
         connect(&process, &QProcess::readyReadStandardOutput, this, &EventBridge::drain);
         connect(&process, &QProcess::readyReadStandardError, this, [this] { process.readAllStandardError(); });
         connect(&process, &QProcess::errorOccurred, this, [this](QProcess::ProcessError) { setStatus("Listener unavailable"); });
@@ -76,10 +80,11 @@ private:
     QStringListModel model;
     QStringListModel processModel;
     QStringList processRows;
+    QTimer snapshotExpiry;
     QString filter;
     QString notice = "No current registry snapshot";
     void clearProcesses() {
-        processRows.clear(); processModel.setStringList({});
+        snapshotExpiry.stop(); processRows.clear(); processModel.setStringList({});
         notice = "No current registry snapshot"; emit processNoticeChanged();
     }
     void refreshProcesses() {
@@ -101,7 +106,7 @@ private:
             const auto state=row.value("observation_fresh").toBool() ? row.value("status").toString() : QString("unknown (stale)");
             next.append(QString("%1 | %2 | PID %3 | %4 | %5").arg(row.value("app").toString(),row.value("backend").toString()).arg(pid).arg(state,row.value("instance").toString()));
         }
-        processRows=next; refreshProcesses();
+        processRows=next; refreshProcesses(); snapshotExpiry.start();
         notice = obj.value("truncated").toBool() ? "Partial inventory: first 48 rows; filter applies to displayed rows only" : "Current registry snapshot; observations are advisory";
         emit processNoticeChanged(); return true;
     }
