@@ -27,6 +27,7 @@ async fn main() -> Result<()> {
     let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
     // Initialize before accepting any replay clients.
     telemetry::ingest_spool(&db, &log)?;
+    telemetry::reset_process_freshness(&db)?;
     let wake = Arc::new(Notify::new());
     let mut producer = start_producer(config.get("ATTO_LOCALD_PRODUCER_SOCKET"), &socket, &token, wake.clone())?;
     let token = Arc::new(token.into_bytes());
@@ -82,7 +83,15 @@ async fn subscribe(mut stream: Stream, db: PathBuf, token: Arc<Vec<u8>>) -> Resu
     let diff = hello[..32].iter().zip(token.iter()).fold(0u8, |a, (l, r)| a | (*l ^ *r));
     if diff != 0 { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid session").into()); }
     let mut cursor = i64::try_from(u64::from_be_bytes(hello[32..].try_into()?))?;
+    let mut last_snapshot = None::<std::time::Instant>;
     loop {
+        if last_snapshot.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
+            let path=db.clone();
+            let snapshot=tokio::task::spawn_blocking(move || telemetry::process_snapshot(&path)).await??;
+            timeout(Duration::from_secs(3),stream.write_all(snapshot.as_bytes())).await??;
+            timeout(Duration::from_secs(3),stream.write_all(b"\n")).await??;
+            last_snapshot=Some(std::time::Instant::now());
+        }
         let path = db.clone();
         let rows = tokio::task::spawn_blocking(move || telemetry::replay(&path, cursor)).await??;
         if rows.is_empty() {

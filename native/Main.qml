@@ -41,12 +41,13 @@ ApplicationWindow {
             Layout.fillHeight: true
             Layout.margins: 24
             Label { text: pages[selectedPage]; font.pixelSize: 30 }
-            Label { text: "Live daemon stream (last 200 records). Tool-specific interpretation is pending."; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            Label { text: selectedPage === 1 ? eventBridge.processNotice : "Live daemon stream (last 200 records). Tool-specific interpretation is pending."; wrapMode: Text.WordWrap; Layout.fillWidth: true }
+            TextField { visible: selectedPage === 1; Layout.fillWidth: true; placeholderText: "Filter by app, backend, PID or instance"; onTextChanged: eventBridge.filterProcesses(text) }
             ListView {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 clip: true
-                model: eventBridge.events
+                model: selectedPage === 1 ? eventBridge.processes : eventBridge.events
                 delegate: Label {
                     required property string display
                     width: ListView.view.width

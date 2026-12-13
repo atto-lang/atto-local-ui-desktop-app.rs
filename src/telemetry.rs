@@ -116,6 +116,23 @@ pub fn reconcile_processes(db: &Path, after: &mut String) -> Result<()> {
     Ok(())
 }
 
+pub fn reset_process_freshness(db: &Path) -> Result<()> {
+    let conn = Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    let app:i64=conn.query_row("PRAGMA application_id",[],|r|r.get(0))?;
+    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+    atto_local_ui::process_registry::invalidate_observations(&conn)?;
+    Ok(())
+}
+
+pub fn process_snapshot(db: &Path) -> Result<String> {
+    let conn=Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(Duration::from_millis(250))?;
+    conn.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
+    let app:i64=conn.query_row("PRAGMA application_id",[],|r|r.get(0))?;
+    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+    Ok(atto_local_ui::process_registry::snapshot(&conn)?.to_string())
+}
+
 pub fn replay(db: &Path, cursor: i64) -> Result<Vec<(i64, String)>> {
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(Duration::from_millis(250))?;
