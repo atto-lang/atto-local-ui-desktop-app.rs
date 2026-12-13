@@ -1,0 +1,22 @@
+name: Rust workbench
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust stable
+        run: rustup update stable
+      - name: Tests
+        run: cargo +stable test --all-targets
+      - name: Release build
+        run: cargo +stable build --release

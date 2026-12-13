@@ -1,5 +1,32 @@
 # Atto Local UI
 
-Local-first Rust desktop workbench for AttoIndex. Development bootstrap; implementation is reviewed in pull requests.
+Local-first Rust SSR workbench: Axum 0.8, Maud 0.27, HTMX 2.0.11 (vendored), bundled SQLite. No Node build, CDN, remote web service, or guest runtime. Initial desktop experience uses your existing browser rather than a native window or embedded WebView.
+
+## Development run
+
+Build and install a compatible atto-index binary from [atto-index.rs](https://github.com/atto-lang/atto-index.rs). In your Atto workspace run `atto-index update .` using a compatible compiler (or use the index project's documented fixture ingestion smoke test). Then:
+
+```sh
+ATTO_UI_DB=/absolute/workspace/.atto/index/static.sqlite \
+ATTO_UI_INDEX=/absolute/path/to/atto-index \
+cargo run --release
+```
+
+Open the private URL printed to stderr. Defaults: .atto/index/static.sqlite in the current directory and atto-index on the operator's PATH. Ctrl-C stops the server. Configuration is environment-only in this bootstrap; formal launcher and flags-2-env integration are future work. No automatic indexing or compiler invocation by the UI.
+
+## Architecture
+
+- Axum: IPv4 loopback, ephemeral port, per-launch random session URL, exact Host and Origin checks, no cross-site fetches, no caching/referrers, strict CSP.
+- Maud: escaped server-rendered HTML, including compiler-derived text and JSON; HTMX fetches HTML fragments, and plain GET forms also work.
+- SQLite: existing schema v1, read-only/query-only, fixed parameterized path filter, snapshot generation, 100-row cap, cooperative query budget. The UI never migrates or writes the index.
+- AttoIndex: installed binary, typed aql-preview commands for manifest, symbol, references, callers and callees. No arbitrary SQL or command selection via HTTP; bounded process output, timeout and concurrency. Raw structured evidence is displayed without upgrading uncertainty into proof.
+
+The session URL is a bearer capability for the browser session, not OS-user authentication. Do not share it, expose the port, or use an untrusted binary/workspace. The URL can be retained by browser history; it becomes invalid when the server exits. Browser/OS sandboxing and malicious SQLite input are outside this initial trust model. Independent SQLite browsing and CLI query results may be from different snapshots if an external updater is running.
+
+## Tests and follow-up
+
+`cargo test --all-targets` exercises SQLite reads, absent-file behavior, typed query construction, HTML escaping, HTTP routing and fragment responses. CI builds and tests on Linux, macOS and Windows. Actual compiler-generated index interoperability, process failure/timeout integration, native packaging, CLI dispatch, dependency lockfile generation and browser E2E are qualification follow-ups. This bootstrap is not a release.
+
+HTMX upstream: https://github.com/bigskysoftware/htmx/tree/v2.0.11 ; license in assets/HTMX-LICENSE.txt.
 
 Organization policy: [AGENTS.md](https://github.com/atto-lang/.github/blob/main/AGENTS.md).
