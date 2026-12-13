@@ -35,9 +35,21 @@ fn decode(line: &[u8]) -> Option<Event> {
 pub fn ingest(db: &Path, log: &Path) -> Result<()> {
     let mut conn = Connection::open(db)?;
     conn.busy_timeout(Duration::from_millis(250))?;
-    conn.execute_batch("PRAGMA journal_mode=WAL; PRAGMA synchronous=FULL; PRAGMA trusted_schema=OFF;
-        CREATE TABLE IF NOT EXISTS spool_cursor(singleton INTEGER PRIMARY KEY CHECK(singleton=1), path TEXT NOT NULL, offset INTEGER NOT NULL);
-        CREATE TABLE IF NOT EXISTS telemetry(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);")?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;")?;
+    // Never add telemetry tables to an existing index or arbitrary database.
+    {
+        let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+        let app: i64 = tx.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+        if app == 0 {
+            let objects: i64 = tx.query_row("SELECT count(*) FROM sqlite_schema WHERE name NOT LIKE 'sqlite_%'", [], |r| r.get(0))?;
+            if objects != 0 { return Err("not a dedicated telemetry database".into()); }
+            tx.execute_batch("PRAGMA application_id=1096045644;
+                CREATE TABLE spool_cursor(singleton INTEGER PRIMARY KEY CHECK(singleton=1), path TEXT NOT NULL, offset INTEGER NOT NULL);
+                CREATE TABLE telemetry(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);")?;
+        } else if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+        tx.commit()?;
+    }
+    conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     let path = log.to_str().ok_or("log path must be UTF-8")?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     tx.execute("INSERT OR IGNORE INTO spool_cursor VALUES(1, ?1, 0)", [path])?;
@@ -71,6 +83,8 @@ pub fn replay(db: &Path, cursor: i64) -> Result<Vec<(i64, String)>> {
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(Duration::from_millis(250))?;
     conn.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
     let mut stmt = conn.prepare("SELECT id, body FROM telemetry WHERE id > ?1 ORDER BY id LIMIT ?2")?;
     let rows = stmt.query_map(params![cursor, BATCH as i64], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?;
     let mut result = Vec::new();
@@ -112,6 +126,21 @@ mod tests {
         File::create(&log).unwrap();
         assert!(ingest(&db, &log).is_err());
         assert_eq!(replay(&db, 0).unwrap().len(), 3);
+    }
+
+    #[test]
+    fn refuses_foreign_database() {
+        let dir = tempfile::tempdir().unwrap();
+        let db = dir.path().join("static.sqlite");
+        let log = dir.path().join("events.jsonl");
+        std::fs::write(&log, "").unwrap();
+        let conn = Connection::open(&db).unwrap();
+        conn.execute_batch("CREATE TABLE meta(key TEXT PRIMARY KEY, value TEXT);").unwrap();
+        drop(conn);
+        let before = std::fs::read(&db).unwrap();
+        assert!(ingest(&db, &log).is_err());
+        assert_eq!(std::fs::read(&db).unwrap(), before);
+        assert!(replay(&db, 0).is_err());
     }
 
     #[test]

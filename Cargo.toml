@@ -3,6 +3,7 @@ name = "atto-local-ui"
 version = "0.1.0"
 edition = "2021"
 publish = false
+default-run = "atto-local-ui"
 
 [dependencies]
 interprocess = { version = "=2.4.4", features = ["tokio"] }

@@ -27,6 +27,8 @@ async fn main() -> Result<()> {
     // The operator must provision a private user-owned directory/pipe ACL.
     // Never overwrite a socket owned by another running process.
     let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
+    // Initialize before accepting any replay clients.
+    telemetry::ingest(&db, &log)?;
     let token = Arc::new(token.into_bytes());
     let permits = Arc::new(Semaphore::new(8));
     let ingest_db = db.clone();
