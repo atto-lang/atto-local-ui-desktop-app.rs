@@ -6,13 +6,13 @@ use interprocess::local_socket::{
     GenericFilePath, ListenerOptions, ToFsName,
 };
 use std::{io, path::PathBuf, sync::Arc, time::Duration};
-use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::Semaphore, time::{sleep, timeout}};
+use tokio::{io::{AsyncReadExt, AsyncWriteExt}, sync::{Notify, Semaphore}, time::{sleep, timeout}};
 
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET"])? else { return Ok(()); };
+    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET", "ATTO_LOCALD_PRODUCER_SOCKET"])? else { return Ok(()); };
     let log = PathBuf::from(config.required("ATTO_LOCALD_LOG")?).canonicalize()?;
     if !log.is_file() && !log.is_dir() { return Err("log must be an existing file or spool directory".into()); }
     let db = PathBuf::from(config.required("ATTO_LOCALD_DB")?);
@@ -27,9 +27,12 @@ async fn main() -> Result<()> {
     let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
     // Initialize before accepting any replay clients.
     telemetry::ingest_spool(&db, &log)?;
+    let wake = Arc::new(Notify::new());
+    let mut producer = start_producer(config.get("ATTO_LOCALD_PRODUCER_SOCKET"), &socket, &token, wake.clone())?;
     let token = Arc::new(token.into_bytes());
     let permits = Arc::new(Semaphore::new(8));
     let ingest_db = db.clone();
+    let ingest_wake = wake.clone();
     let mut ingest = tokio::spawn(async move {
         let mut after = String::new();
         loop {
@@ -40,7 +43,12 @@ async fn main() -> Result<()> {
                 telemetry::reconcile_processes(&db,&mut after)?;
                 Ok::<_, Box<dyn std::error::Error + Send + Sync>>(after)
             }).await??;
-            sleep(Duration::from_millis(250)).await;
+            tokio::select! {
+                _ = sleep(Duration::from_millis(250)) => {},
+                _ = ingest_wake.notified() => {},
+            }
+            // Coalesce frequent notifications; do not permit a tight wake loop.
+            sleep(Duration::from_millis(25)).await;
         }
         #[allow(unreachable_code)]
         Ok::<(), Box<dyn std::error::Error + Send + Sync>>(())
@@ -48,7 +56,8 @@ async fn main() -> Result<()> {
     loop {
         tokio::select! {
             result = &mut ingest => { result??; return Err("ingestion stopped".into()); }
-            signal = tokio::signal::ctrl_c() => { signal?; ingest.abort(); return Ok(()); }
+            result = &mut producer => { result??; return Err("producer listener stopped".into()); }
+            signal = tokio::signal::ctrl_c() => { signal?; ingest.abort(); producer.abort(); return Ok(()); }
             connection = listener.accept() => {
                 let stream = connection?;
                 if let Ok(permit) = permits.clone().try_acquire_owned() {
@@ -87,4 +96,55 @@ async fn subscribe(mut stream: Stream, db: PathBuf, token: Arc<Vec<u8>>) -> Resu
             }
         }
     }
+}
+
+fn start_producer(name: Option<std::ffi::OsString>, subscriber: &str, subscriber_token: &str, wake: Arc<Notify>) -> Result<tokio::task::JoinHandle<Result<()>>> {
+    let Some(name) = name else { return Ok(tokio::spawn(std::future::pending::<Result<()>>())); };
+    #[cfg(not(unix))]
+    {
+        let _ = (name,subscriber,subscriber_token,wake);
+        return Err("producer endpoint unavailable until Windows peer authorization is qualified".into());
+    }
+    #[cfg(unix)]
+    {
+        let name = name.into_string().map_err(|_| "producer endpoint must be UTF-8")?;
+        atto_local_ui::endpoint::validate_parent(&name)?;
+        if name == subscriber { return Err("producer and subscriber endpoints must differ".into()); }
+        let token = std::env::var("ATTO_LOCALD_PRODUCER_TOKEN")?;
+        if token == subscriber_token || token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
+            return Err("producer requires its own 32-character random hexadecimal capability".into());
+        }
+        let listener = ListenerOptions::new().name(name.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
+        let token = Arc::new(token.into_bytes());
+        let permits = Arc::new(Semaphore::new(8));
+        Ok(tokio::spawn(async move {
+            loop {
+                let stream = listener.accept().await?;
+                if let Ok(permit) = permits.clone().try_acquire_owned() {
+                    let token = token.clone();
+                    let wake = wake.clone();
+                    tokio::spawn(async move {
+                        let _permit = permit;
+                        let _ = producer_hint(stream,&token,&wake).await;
+                    });
+                }
+            }
+        }))
+    }
+}
+
+// A hint is NOT the event itself and is NOT a durable acknowledgment.
+// Only complete, committed JSONL records can change process registry state.
+#[cfg(unix)]
+async fn producer_hint(mut stream: Stream, token: &[u8], wake: &Notify) -> Result<()> {
+    atto_local_ui::endpoint::require_same_user(&stream)?;
+    let mut frame = [0u8; 33];
+    timeout(Duration::from_secs(2),stream.read_exact(&mut frame)).await??;
+    let diff = frame[..32].iter().zip(token.iter()).fold(0u8,|a,(l,r)|a|(*l ^ *r));
+    if diff != 0 || !matches!(frame[32], 1 | 2 | 3) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied,"invalid producer hint").into());
+    }
+    wake.notify_one();
+    timeout(Duration::from_secs(2),stream.write_all(b"HINT\n")).await??;
+    Ok(())
 }

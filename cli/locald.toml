@@ -15,3 +15,9 @@ env = "ATTO_LOCALD_SOCKET"
 aliases = ["socket"]
 type = "string"
 help = "Private local IPC endpoint"
+
+[flags.producer_socket]
+env = "ATTO_LOCALD_PRODUCER_SOCKET"
+aliases = ["producer-socket"]
+type = "string"
+help = "Optional private producer-only lifecycle wake endpoint (Unix pilot)"
