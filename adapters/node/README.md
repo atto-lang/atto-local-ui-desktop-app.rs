@@ -1,0 +1,9 @@
+# Linux Node host lifecycle adapter (pilot)
+
+Explicit host enrollment for Node-hosted JS or Wasm applications. Not a compiler implementation, CLI, or browser adapter. Call openLifecycle with an absolute private spool directory, logical app and backend name; call heartbeat from a host maintenance context and exit on an orderly shutdown. close releases the file without inventing an exit. There is no automatic process handler, socket notification, network fallback, direct SQLite write, or runtime attachment.
+
+The synchronous fsync calls belong on a host maintenance path, never a guest scheduler or request hot path. File data is synced, but parent-directory persistence and physical power-loss recovery are not qualified. Directory ownership/mode validation is not a guarantee against same-user mutation or ancestor races. Linux only, same namespace required for daemon liveness reconciliation; foreign/container identity remains unknown. One publisher per logical instance, unique append-only file, no sequence wrap. The daemon is still the only SQLite writer. Spool retention and full daemon integration remain pending.
+
+Run node --test adapters/node/process-lifecycle.test.mjs. Local Node v22.16.0 Linux execution passed 3 tests (actual child exit, identity and admission); git blob IDs are verified against local tested bytes. Not an exact full repository build, not Atto guest execution. Use the actor/task ABI separately.
+
+Parity plan: Rust, JVM, LLVM, Forge and .NET host adapters must obtain their own OS birth identity, preserve the same JSONL envelope, avoid blocking guest code, and test real child startup/exit, abnormal loss, namespace mismatch, sequence and private file creation. Node host does not establish Wasm compiler parity. macOS/Windows need separate OS identity profiles. Do not implement a second process protocol.
