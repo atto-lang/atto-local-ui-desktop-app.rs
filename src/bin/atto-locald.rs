@@ -60,6 +60,8 @@ async fn main() -> Result<()> {
 }
 
 async fn subscribe(mut stream: Stream, db: PathBuf, token: Arc<Vec<u8>>) -> Result<()> {
+    #[cfg(unix)]
+    atto_local_ui::endpoint::require_same_user(&stream)?;
     // Protocol v0: 32 token bytes + unsigned big-endian 64-bit last-seen ID.
     let mut hello = [0u8; 40];
     timeout(Duration::from_secs(3), stream.read_exact(&mut hello)).await??;

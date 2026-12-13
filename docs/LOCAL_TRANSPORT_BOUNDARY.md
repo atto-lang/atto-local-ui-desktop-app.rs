@@ -19,3 +19,5 @@ The native Atto workstation and atto-locald are separate from the remote Flutter
 ## Acceptance (not yet verified)
 
 Native process listener inventory contains no TCP/UDP sockets; connection failures never cause network fallback; wrong-user/remote pipe and unauthenticated bridge requests rejected; container producers cannot subscribe to other processes or invoke privileged operations; independent Linux native/containers and macOS/Windows Docker Desktop tests; bridge disabled by default. Validate source-level dependencies, installed packaging, real OS sockets and identity checks. Existing prototype is not yet qualified against these requirements.
+
+Implementation candidate: default Cargo features exclude Axum/Maud and the HTTP executable; both native Rust IPC entrypoints validate names, Unix parent owner/mode and Unix kernel peer effective UID. Windows local name validation is not Windows peer identity or remote-client rejection. No claim of a verified installed socket inventory, private directory race freedom or full Windows qualification. Browser preview is opt-in through --features browser-preview.

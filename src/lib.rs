@@ -1,5 +1,6 @@
 pub mod config;
 pub mod endpoint;
+pub mod loss;
 
 #[cfg(feature = "browser-preview")]
 mod browser;

@@ -1,5 +1,7 @@
 //! Native endpoints never select TCP or a remote named pipe.
-use std::{io, path::Path};
+use std::io;
+#[cfg(unix)]
+use std::path::Path;
 
 fn invalid() -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, "expected a private local IPC endpoint")
@@ -42,6 +44,19 @@ pub fn validate_parent(name: &str) -> io::Result<()> {
         }
         // Ancestor symlinks and path replacement are not eliminated by this check;
         // operator-controlled runtime directory and peer authentication are required.
+    }
+    Ok(())
+}
+
+/// On Unix the kernel supplies the peer's effective UID, not a claimed PID.
+/// Windows SID/ACL qualification remains open; this function is Unix-only.
+#[cfg(unix)]
+pub fn require_same_user(stream: &interprocess::local_socket::tokio::Stream) -> io::Result<()> {
+    use interprocess::local_socket::traits::StreamCommon;
+    let peer = stream.peer_creds()?;
+    // SAFETY: geteuid reads the caller's effective user identity.
+    if peer.euid() != Some(unsafe { libc::geteuid() }) {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "local peer user mismatch"));
     }
     Ok(())
 }
