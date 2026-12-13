@@ -5,6 +5,7 @@ edition = "2021"
 publish = false
 
 [dependencies]
+interprocess = { version = "=2.4.4", features = ["tokio"] }
 axum = "0.8"
 maud = { version = "0.27", features = ["axum"] }
 tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal", "process", "io-util", "time", "sync"] }
