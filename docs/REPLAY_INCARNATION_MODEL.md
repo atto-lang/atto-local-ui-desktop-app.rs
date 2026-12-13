@@ -1,0 +1,7 @@
+# Replay incarnation reference (candidate)
+
+The current v0 subscriber cursor has no database-incarnation handshake. This candidate models a possible v1 rule: an authenticated handshake establishes an incarnation, resets the cursor only on a change of incarnation, and each delivery carries the incarnation. A client applies only the next contiguous row of its current incarnation. Disconnect may discard one pending delivery without advancing the cursor. An old in-flight frame must never advance a new incarnation's cursor.
+
+Run `node tests/models/replay_incarnation.mjs`. The bounded reference explores two incarnations, up to two committed rows per incarnation and one in-flight frame. It checks cursor monotonicity within an incarnation, contiguous same-incarnation advancement, and no advancement beyond committed rows. Removing the incarnation check must fail. Reference execution: 45 reachable states, 101 transitions, mutation rejected ("cursor beyond durable rows").
+
+This is a finite abstract safety check, not a proof of the existing v0 daemon, authentication, SQLite durability, an arbitrary-size cursor, identifier uniqueness, real reconnect scheduling, liveness, or any backend producer. A v1 protocol, authenticated handshake, durable incarnation/cursor persistence, multi-frame window, actual implementation refinement and compiled IPC tests remain required. No existing wire format changes in this proposal.
