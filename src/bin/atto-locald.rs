@@ -17,6 +17,7 @@ async fn main() -> Result<()> {
     if !log.is_file() && !log.is_dir() { return Err("log must be an existing file or spool directory".into()); }
     let db = PathBuf::from(config.required("ATTO_LOCALD_DB")?);
     let socket = config.required("ATTO_LOCALD_SOCKET")?;
+    atto_local_ui::endpoint::validate_parent(&socket)?;
     let token = std::env::var("ATTO_LOCALD_TOKEN")?;
     if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("ATTO_LOCALD_TOKEN must be 32 random hexadecimal characters".into());

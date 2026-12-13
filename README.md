@@ -1,6 +1,6 @@
 # Atto Local UI
 
-Local-first Rust SSR workbench: Axum 0.8, Maud 0.27, HTMX 2.0.11 (vendored), bundled SQLite. No Node build, CDN, remote web service, or guest runtime. Initial desktop experience uses your existing browser rather than a native window or embedded WebView.
+Local-first Rust SSR workbench: Axum 0.8, Maud 0.27, HTMX 2.0.11 (vendored), bundled SQLite. No Node build, CDN, remote web service, or guest runtime. Native Qt/QML uses the separate Rust listener; the optional browser preview requires the browser-preview feature and is excluded from default builds.
 
 ## Development run
 
@@ -9,7 +9,7 @@ Build and install a compatible atto-index binary from [atto-index.rs](https://gi
 ```sh
 ATTO_UI_DB=/absolute/workspace/.atto/index/static.sqlite \
 ATTO_UI_INDEX=/absolute/path/to/atto-index \
-cargo run --release
+cargo run --release --features browser-preview --bin atto-local-ui
 ```
 
 Open the private URL printed to stderr. Defaults: .atto/index/static.sqlite in the current directory and atto-index on the operator's PATH. Ctrl-C stops the server. The pinned bundled flags2env parser accepts --db and --index (explicit CLI overrides environment). Formal launcher registration and installed behavior remain unqualified. No automatic indexing or compiler invocation by the UI.
@@ -32,3 +32,5 @@ HTMX upstream: https://github.com/bigskysoftware/htmx/tree/v2.0.11 ; license in 
 Organization policy: [AGENTS.md](https://github.com/atto-lang/.github/blob/main/AGENTS.md).
 
 Daemon accepts one log or a directory of separate producer JSONL segments. See [daemon design](docs/LOCAL_DAEMON.md) and [qualification](docs/QUALIFICATION.md).
+
+Default build: `cargo build --release --bins` produces local daemon and listener, not the HTTP preview. Native IPC requires an absolute private Unix socket directory or a local Windows pipe name. Peer identity, Windows ACLs, server authentication and installed socket inventory are still qualification blockers.

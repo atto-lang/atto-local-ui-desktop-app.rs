@@ -18,5 +18,7 @@ jobs:
         run: rustup update stable
       - name: Tests
         run: cargo +stable test --all-targets
-      - name: Release build
-        run: cargo +stable build --release
+      - name: Native release build (no HTTP preview)
+        run: cargo +stable build --release --bins --no-default-features
+      - name: Optional browser preview tests
+        run: cargo +stable test --all-targets --features browser-preview

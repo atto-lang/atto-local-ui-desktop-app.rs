@@ -6,6 +6,7 @@ use std::io::Write;
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let Some(config) = atto_local_ui::config::Config::load("atto-local-listen", include_str!("../../cli/listen.toml"), &["ATTO_LOCALD_SOCKET", "ATTO_LOCALD_AFTER"])? else { return Ok(()); };
     let socket = config.required("ATTO_LOCALD_SOCKET")?;
+    atto_local_ui::endpoint::validate_parent(&socket)?;
     let token = std::env::var("ATTO_LOCALD_TOKEN")?;
     if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("invalid token".into()); }
     let cursor = config.get("ATTO_LOCALD_AFTER").unwrap_or_else(|| "0".into()).into_string().map_err(|_| "invalid cursor")?.parse::<u64>()?;
