@@ -1,0 +1,18 @@
+name: Bound writer reference
+on:
+  push:
+    paths: ['tests/models/bound_writer.mjs', '.github/workflows/bound-writer-model.yml']
+  pull_request:
+    paths: ['tests/models/bound_writer.mjs', '.github/workflows/bound-writer-model.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - run: node tests/models/bound_writer.mjs
