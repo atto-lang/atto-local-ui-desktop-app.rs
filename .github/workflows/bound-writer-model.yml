@@ -1,9 +1,9 @@
 name: Bound writer reference
 on:
   push:
-    paths: ['tests/models/bound_writer.mjs', 'formal/anchor_model.py', '.github/workflows/bound-writer-model.yml']
+    paths: ['tests/models/bound_writer.mjs', 'formal/anchor_model.py', 'formal/retirement_model.py', 'formal/test_retirement.py', '.github/workflows/bound-writer-model.yml']
   pull_request:
-    paths: ['tests/models/bound_writer.mjs', 'formal/anchor_model.py', '.github/workflows/bound-writer-model.yml']
+    paths: ['tests/models/bound_writer.mjs', 'formal/anchor_model.py', 'formal/retirement_model.py', 'formal/test_retirement.py', '.github/workflows/bound-writer-model.yml']
 permissions:
   contents: read
 jobs:
@@ -18,3 +18,6 @@ jobs:
       - run: node tests/models/bound_writer.mjs
 
       - run: python3 formal/anchor_model.py
+
+      - run: python3 formal/retirement_model.py
+      - run: python3 formal/test_retirement.py
