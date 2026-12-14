@@ -12,10 +12,21 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET", "ATTO_LOCALD_PRODUCER_SOCKET"])? else { return Ok(()); };
+    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET", "ATTO_LOCALD_PRODUCER_SOCKET", "ATTO_LOCALD_RUNTIME_DIR"])? else { return Ok(()); };
     let log = PathBuf::from(config.required("ATTO_LOCALD_LOG")?).canonicalize()?;
     if !log.is_file() && !log.is_dir() { return Err("log must be an existing file or spool directory".into()); }
     let db = PathBuf::from(config.required("ATTO_LOCALD_DB")?);
+    let runtime_dir = config.get("ATTO_LOCALD_RUNTIME_DIR");
+    if runtime_dir.is_some() && (config.get("ATTO_LOCALD_SOCKET").is_some() || config.get("ATTO_LOCALD_PRODUCER_SOCKET").is_some()) {
+        return Err("runtime-dir is exclusive with explicit subscriber/producer sockets".into());
+    }
+    #[cfg(not(unix))]
+    if runtime_dir.is_some() { return Err("generation discovery is Unix only".into()); }
+    #[cfg(unix)]
+    let generation = runtime_dir.map(|p| atto_local_ui::discovery::Generation::acquire(&PathBuf::from(p))).transpose()?;
+    #[cfg(unix)]
+    let socket = match &generation { Some(g) => g.socket().to_owned(), None => config.required("ATTO_LOCALD_SOCKET")? };
+    #[cfg(not(unix))]
     let socket = config.required("ATTO_LOCALD_SOCKET")?;
     atto_local_ui::endpoint::validate_parent(&socket)?;
     let token = std::env::var("ATTO_LOCALD_TOKEN")?;
@@ -28,10 +39,15 @@ async fn main() -> Result<()> {
     let lease = Arc::new(lease);
     // The operator must provision a private user-owned directory/pipe ACL.
     // Never overwrite a socket owned by another running process.
-    let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
+    let options = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).try_overwrite(false);
+    #[cfg(unix)]
+    let options = if generation.is_some() { options.reclaim_name(false) } else { options };
+    let listener = options.create_tokio()?;
     // Initialize before accepting any replay clients.
     let incarnation = telemetry::initialize_spool(&db, &log)?;
     telemetry::reset_process_freshness(&db, incarnation)?;
+    #[cfg(unix)]
+    if let Some(g) = &generation { g.publish()?; }
     let wake = Arc::new(Notify::new());
     let mut producer = start_producer(config.get("ATTO_LOCALD_PRODUCER_SOCKET"), &socket, &token, wake.clone())?;
     let token = Arc::new(token.into_bytes());

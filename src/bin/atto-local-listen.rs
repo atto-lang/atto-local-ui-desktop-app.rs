@@ -4,7 +4,16 @@ use std::io::Write;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some(config) = atto_local_ui::config::Config::load("atto-local-listen", include_str!("../../cli/listen.toml"), &["ATTO_LOCALD_SOCKET", "ATTO_LOCALD_AFTER", "ATTO_LOCALD_INCARNATION"])? else { return Ok(()); };
+    let Some(config) = atto_local_ui::config::Config::load("atto-local-listen", include_str!("../../cli/listen.toml"), &["ATTO_LOCALD_SOCKET", "ATTO_LOCALD_AFTER", "ATTO_LOCALD_INCARNATION", "ATTO_LOCALD_RUNTIME_DIR"])? else { return Ok(()); };
+    let runtime_dir = config.get("ATTO_LOCALD_RUNTIME_DIR");
+    if runtime_dir.is_some() && config.get("ATTO_LOCALD_SOCKET").is_some() {
+        return Err("runtime-dir is exclusive with explicit socket".into());
+    }
+    #[cfg(not(unix))]
+    if runtime_dir.is_some() { return Err("generation discovery is Unix only".into()); }
+    #[cfg(unix)]
+    let socket = match runtime_dir { Some(p) => atto_local_ui::discovery::resolve(&std::path::PathBuf::from(p))?, None => config.required("ATTO_LOCALD_SOCKET")? };
+    #[cfg(not(unix))]
     let socket = config.required("ATTO_LOCALD_SOCKET")?;
     atto_local_ui::endpoint::validate_parent(&socket)?;
     let token = std::env::var("ATTO_LOCALD_TOKEN")?;
