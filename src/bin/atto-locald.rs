@@ -36,6 +36,8 @@ async fn main() -> Result<()> {
     #[cfg(unix)]
     let (db, lease) = atto_local_ui::endpoint::acquire_database_lease(&db)?;
     #[cfg(unix)]
+    if let Some(g) = &generation { g.validate_storage(&db, &log)?; }
+    #[cfg(unix)]
     let lease = Arc::new(lease);
     // The operator must provision a private user-owned directory/pipe ACL.
     // Never overwrite a socket owned by another running process.

@@ -215,3 +215,52 @@ fn daemon_starts_before_first_producer() {
     fs::write(spool.join("first.jsonl"),"invalid\n").unwrap();
     assert_v1_rows(&mut client,epoch,&["1"]);
 }
+
+
+#[test]
+fn managed_discovery_survives_daemon_crash_without_socket_unlink() {
+    let dir=tempfile::Builder::new().prefix("atto-gen-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let runtime=dir.path().join("run");
+    fs::create_dir(&runtime).unwrap();
+    fs::set_permissions(&runtime,fs::Permissions::from_mode(0o700)).unwrap();
+    let spool=dir.path().join("spool");
+    fs::create_dir(&spool).unwrap();
+    let db=dir.path().join("events.sqlite");
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    let spawn=|| Daemon(Command::new(env!("CARGO_BIN_EXE_atto-locald"))
+        .env("ATTO_LOCALD_LOG",&spool).env("ATTO_LOCALD_DB",&db)
+        .env("ATTO_LOCALD_RUNTIME_DIR",&runtime).env("ATTO_LOCALD_TOKEN",&token)
+        .env_remove("ATTO_LOCALD_SOCKET").env_remove("ATTO_LOCALD_PRODUCER_SOCKET")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap());
+    let wait_for=|previous: Option<&Path>| {
+        let deadline=Instant::now()+Duration::from_secs(10);
+        loop {
+            if let Ok(path)=atto_local_ui::discovery::resolve(&runtime) {
+                let path=std::path::PathBuf::from(path);
+                if previous != Some(path.as_path()) { break path; }
+            }
+            assert!(Instant::now()<deadline,"discovery publication missing");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let first=spawn();
+    let old=wait_for(None);
+    let mut subscriber=v1_connect(&old,&token,uuid::Uuid::nil(),0);
+    let epoch=next_frame(&mut subscriber)["incarnation"].as_str().unwrap().to_owned();
+    let mut competing=spawn();
+    let deadline=Instant::now()+Duration::from_secs(10);
+    loop {
+        if let Some(status)=competing.0.try_wait().unwrap() { assert!(!status.success()); break; }
+        assert!(Instant::now()<deadline,"profile competitor did not exit");
+        thread::sleep(Duration::from_millis(25));
+    }
+    drop(subscriber);
+    drop(first);
+    assert!(old.exists());
+    let _next=spawn();
+    let new=wait_for(Some(&old));
+    let mut subscriber=v1_connect(&new,&token,uuid::Uuid::nil(),0);
+    assert_eq!(next_frame(&mut subscriber)["incarnation"],epoch);
+    assert!(old.exists());
+}
