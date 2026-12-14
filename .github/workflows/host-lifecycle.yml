@@ -51,6 +51,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           python3 adapters/label_matrix.py
+          python3 adapters/escape_bounds.py
       - name: Cross-host live, zombie and reaped identity matrix
         run: |
           set -euo pipefail
