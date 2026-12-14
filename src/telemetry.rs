@@ -32,7 +32,7 @@ fn decode(line: &[u8]) -> Option<Event> {
     Some(event)
 }
 
-pub fn ingest(db: &Path, log: &Path) -> Result<()> {
+fn initialize(db: &Path) -> Result<Connection> {
     let mut conn = Connection::open(db)?;
     conn.busy_timeout(Duration::from_millis(250))?;
     conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;")?;
@@ -58,8 +58,36 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
     }
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
     atto_local_ui::process_registry::init(&conn)?;
+    Ok(conn)
+}
+
+/// Runtime operations never create a replacement database or migrate its schema.
+fn open_bound_writer(db: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
+    conn.busy_timeout(Duration::from_millis(250))?;
+    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;")?;
+    Ok(conn)
+}
+
+fn require_incarnation(conn: &Connection, expected: uuid::Uuid) -> Result<()> {
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if app != 1096045644 || read_incarnation(conn)? != expected {
+        return Err("database incarnation changed; restart daemon".into());
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+pub fn ingest(db: &Path, log: &Path) -> Result<()> {
+    let mut conn = initialize(db)?;
+    let expected = read_incarnation(&conn)?;
+    ingest_on_connection(&mut conn, log, expected)
+}
+
+fn ingest_on_connection(conn: &mut Connection, log: &Path, expected: uuid::Uuid) -> Result<()> {
     let path = log.to_str().ok_or("log path must be UTF-8")?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    require_incarnation(&tx, expected)?;
     tx.execute("INSERT OR IGNORE INTO spool_cursor VALUES(?1, 0)", [path])?;
     let mut offset: i64 = tx.query_row("SELECT offset FROM spool_cursor WHERE path=?1", [path], |r| r.get(0))?;
     if offset < 0 { return Err("spool identity mismatch".into()); }
@@ -95,8 +123,8 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
 
 /// Each producer owns its own append-only file. Rotation uses a new, unique
 /// filename; old segments must remain until a future explicit retention protocol.
-pub fn ingest_spool(db: &Path, root: &Path) -> Result<()> {
-    if root.is_file() { return ingest(db, root); }
+fn spool_paths(root: &Path) -> Result<Vec<PathBuf>> {
+    if root.is_file() { return Ok(vec![root.to_owned()]); }
     let mut paths: Vec<PathBuf> = Vec::new();
     for entry in std::fs::read_dir(root)? {
         let entry = entry?;
@@ -107,26 +135,39 @@ pub fn ingest_spool(db: &Path, root: &Path) -> Result<()> {
         if paths.len() > 128 { return Err("spool segment limit exceeded".into()); }
     }
     paths.sort();
-    // Initialize an empty directory without inventing a producer record.
-    if paths.is_empty() { return Err("spool directory must contain at least one JSONL segment".into()); }
-    for path in paths { ingest(db, &path)?; }
+    Ok(paths)
+}
+
+/// Startup may initialize an empty spool. No fake segment or event is necessary.
+pub fn initialize_spool(db: &Path, root: &Path) -> Result<uuid::Uuid> {
+    let paths = spool_paths(root)?;
+    let mut conn = initialize(db)?;
+    let expected = read_incarnation(&conn)?;
+    for path in paths { ingest_on_connection(&mut conn, &path, expected)?; }
+    Ok(expected)
+}
+
+/// The identity is checked on the same connection and within each ingest
+/// transaction. A missing or foreign replacement must not acquire a schema.
+pub fn ingest_spool_bound(db: &Path, root: &Path, expected: uuid::Uuid) -> Result<()> {
+    let paths = spool_paths(root)?;
+    let mut conn = open_bound_writer(db)?;
+    require_incarnation(&conn, expected)?;
+    for path in paths { ingest_on_connection(&mut conn, &path, expected)?; }
     Ok(())
 }
 
-pub fn reconcile_processes(db: &Path, after: &mut String) -> Result<()> {
-    let mut conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    conn.busy_timeout(Duration::from_millis(250))?;
-    conn.execute_batch("PRAGMA trusted_schema=OFF; PRAGMA synchronous=FULL;")?;
-    let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
-    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+pub fn reconcile_processes(db: &Path, after: &mut String, expected: uuid::Uuid) -> Result<()> {
+    let mut conn = open_bound_writer(db)?;
+    require_incarnation(&conn, expected)?;
+    // Reconcile uses this same open connection (no second path lookup).
     atto_local_ui::process_registry::reconcile(&mut conn,after)?;
     Ok(())
 }
 
-pub fn reset_process_freshness(db: &Path) -> Result<()> {
-    let conn = Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_WRITE)?;
-    let app:i64=conn.query_row("PRAGMA application_id",[],|r|r.get(0))?;
-    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+pub fn reset_process_freshness(db: &Path, expected: uuid::Uuid) -> Result<()> {
+    let conn = open_bound_writer(db)?;
+    require_incarnation(&conn, expected)?;
     atto_local_ui::process_registry::invalidate_observations(&conn)?;
     Ok(())
 }
@@ -149,6 +190,7 @@ fn open_replay(db: &Path) -> Result<Connection> {
     Ok(conn)
 }
 
+#[cfg(test)]
 pub fn incarnation(db: &Path) -> Result<uuid::Uuid> {
     read_incarnation(&open_replay(db)?)
 }
@@ -257,14 +299,40 @@ mod tests {
         let b = dir.path().join("b-001.jsonl");
         std::fs::write(&a, "invalid\npartial").unwrap();
         std::fs::write(&b, "invalid\n").unwrap();
-        ingest_spool(&db, dir.path()).unwrap();
+        initialize_spool(&db, dir.path()).unwrap();
         assert_eq!(replay(&db, 0).unwrap().len(), 2);
-        ingest_spool(&db, dir.path()).unwrap();
+        initialize_spool(&db, dir.path()).unwrap();
         assert_eq!(replay(&db, 0).unwrap().len(), 2);
         std::fs::OpenOptions::new().append(true).open(&a).unwrap().write_all(b"\n").unwrap();
         std::fs::write(dir.path().join("a-002.jsonl"), "invalid\n").unwrap();
-        ingest_spool(&db, dir.path()).unwrap();
+        initialize_spool(&db, dir.path()).unwrap();
         assert_eq!(replay(&db, 0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn empty_spool_and_replacement_writer_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let spool = dir.path().join("spool");
+        std::fs::create_dir(&spool).unwrap();
+        let db = dir.path().join("events.sqlite");
+        let other = dir.path().join("other.sqlite");
+        let expected = initialize_spool(&db, &spool).unwrap();
+        assert!(replay(&db, 0).unwrap().is_empty());
+        assert_eq!(initialize_spool(&db, &spool).unwrap(), expected);
+        ingest_spool_bound(&db, &spool, expected).unwrap();
+        std::fs::write(spool.join("producer.jsonl"), "invalid\n").unwrap();
+        ingest_spool_bound(&db, &spool, expected).unwrap();
+        assert_eq!(replay(&db, 0).unwrap().len(), 1);
+        let new = initialize_spool(&other, &spool).unwrap();
+        assert_ne!(expected, new);
+        let before = replay(&other, 0).unwrap();
+        std::fs::write(spool.join("second.jsonl"), "invalid\n").unwrap();
+        assert!(ingest_spool_bound(&other, &spool, expected).is_err());
+        assert_eq!(replay(&other, 0).unwrap(), before);
+        assert!(reconcile_processes(&other, &mut String::new(), expected).is_err());
+        let missing = dir.path().join("missing.sqlite");
+        assert!(ingest_spool_bound(&missing, &spool, expected).is_err());
+        assert!(!missing.exists());
     }
 
     #[test]

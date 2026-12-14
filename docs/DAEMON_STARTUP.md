@@ -1,0 +1,6 @@
+# Startup and writer incarnation guard (candidate)
+Start the daemon against an empty, operator-provisioned spool directory before publishers start. Startup initializes the dedicated database and process registry without emitting a synthetic record. Subsequent scans discover regular JSONL segments as before.
+
+After startup the daemon's writer uses read-write (without create) SQLite opens, checks the pinned incarnation and application ID, and verifies them inside every ingest transaction on the same connection. Reconciliation and initial freshness reset check the identity on the connection they use. Missing or different-incarnation replacements fail closed before ingest; no new schema is created. Live replacement, same-incarnation clones, adversarial in-place edits, path races, rotation and filesystem durability remain unsupported. The database lease and private directory in the parent candidate are still required.
+
+Unit and real-daemon tests exercise startup without publishers, later first-event arrival, stable UUID, foreign replacement and missing database refusal. Compiled Rust tests not yet executed. The independent reference tests do not establish compiler/runtime qualification.
