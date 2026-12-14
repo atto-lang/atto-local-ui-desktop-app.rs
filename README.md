@@ -2,7 +2,18 @@
 
 Local-first Rust SSR workbench: Axum 0.8, Maud 0.27, HTMX 2.0.11 (vendored), bundled SQLite. No Node build, CDN, remote web service, or guest runtime. Native Qt/QML uses the separate Rust listener; the optional browser preview requires the browser-preview feature and is excluded from default builds.
 
-## Development run
+## Native product: daemon and desktop client
+
+This repository owns and ships the Rust local IPC daemon (`atto-locald`) alongside the desktop application and its Rust IPC client (`atto-local-listen`). The daemon is an independent per-user process: closing the GUI must not stop the daemon. The native Qt/QML shell consumes the local subscriber stream through the Rust listener; it does not run a second server.
+
+- Linux/macOS: filesystem Unix domain sockets (UDS) under a private user-owned directory.
+- Windows: local named-pipe prototype; identity and ACL qualification remain open.
+- Subscriber endpoint: telemetry replay and live events; optional separate Unix producer endpoint: spool wake hints only.
+- The daemon is the sole telemetry database writer. No TCP/HTTP fallback or remote deployment controls in the native profile.
+
+See [local daemon](docs/LOCAL_DAEMON.md), [transport boundary](docs/LOCAL_TRANSPORT_BOUNDARY.md), and [process registry](docs/PROCESS_REGISTRY.md). The browser preview below is optional and separate from the native product.
+
+## Optional browser preview development run
 
 Build and install a compatible atto-index binary from [atto-index.rs](https://github.com/atto-lang/atto-index.rs). In your Atto workspace run `atto-index update .` using a compatible compiler (or use the index project's documented fixture ingestion smoke test). Then:
 
@@ -33,4 +44,4 @@ Organization policy: [AGENTS.md](https://github.com/atto-lang/.github/blob/main/
 
 Daemon accepts one log or a directory of separate producer JSONL segments. See [daemon design](docs/LOCAL_DAEMON.md) and [qualification](docs/QUALIFICATION.md).
 
-Default build: `cargo build --release --bins` produces local daemon and listener, not the HTTP preview. Native IPC requires an absolute private Unix socket directory or a local Windows pipe name. Peer identity, Windows ACLs, server authentication and installed socket inventory are still qualification blockers.
+Default build: `cargo build --release --bins` produces local daemon and listener, not the HTTP preview. Native IPC requires an absolute private Unix socket directory or a local Windows pipe name. Unix entry points check the parent directory and kernel peer effective UID. Path race resistance, stronger server identity, Windows peer identity/ACLs and installed socket inventory remain qualification blockers.
