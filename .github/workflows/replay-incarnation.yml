@@ -1,0 +1,15 @@
+name: Replay incarnation reference
+on:
+  push:
+    paths: ['tests/models/replay_incarnation.mjs', '.github/workflows/replay-incarnation.yml']
+  pull_request:
+    paths: ['tests/models/replay_incarnation.mjs', '.github/workflows/replay-incarnation.yml']
+permissions:
+  contents: read
+jobs:
+  model:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+      - run: node tests/models/replay_incarnation.mjs

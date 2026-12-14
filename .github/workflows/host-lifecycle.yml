@@ -1,0 +1,114 @@
+name: Linux host lifecycle publishers (HOST_ONLY)
+on:
+  push:
+    paths: ['adapters/**', 'formal/registry_model.py', '.github/workflows/host-lifecycle.yml']
+  pull_request:
+    paths: ['adapters/**', 'formal/registry_model.py', '.github/workflows/host-lifecycle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout and Linux environment
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(uname -s)" = Linux
+          git log -1 --format='HOST_ONLY %H %T'
+          git hash-object adapters/node/*.mjs adapters/java/Lifecycle.java adapters/java/LifecycleTest.java adapters/java/test.py formal/registry_model.py
+          node --version
+          python3 --version
+      - name: Node lifecycle real child tests
+        run: node --test adapters/node/process-lifecycle.test.mjs
+      - name: Java 21 lifecycle real child tests
+        working-directory: adapters/java
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          javac -version
+          javac -Xlint:all -Werror Labels.java Lifecycle.java LifecycleTest.java
+          python3 test.py
+      - name: Registry reference and three negative controls
+        run: python3 formal/registry_model.py
+      - name: IPC test reader unit checks (not daemon evidence)
+        working-directory: adapters
+        run: python3 -m unittest -v test_frames
+      - name: Finite frame partition model and negative controls
+        run: |
+          python3 formal/frame_model.py
+          python3 formal/unicode_record_model.py
+      - name: Shared UTF-8 label and JSON oracle
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 adapters/label_matrix.py
+          python3 adapters/escape_bounds.py
+      - name: Cross-host live, zombie and reaped identity matrix
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 adapters/host_process_matrix.py --extended-labels
+
+  native:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    strategy:
+      fail-fast: false
+      matrix:
+        cc: [gcc, clang]
+        opt: [O0, O2]
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact head and execute host-only native fixtures
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+          CC: ${{ matrix.cc }}
+          OPT: ${{ matrix.opt }}
+        working-directory: adapters/native
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(uname -s)" = Linux
+          git log -1 --format='HOST_ONLY %H %T'
+          git hash-object lifecycle.c lifecycle.h test.c test.py
+          "$CC" --version
+          "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -"$OPT" lifecycle.c labels.c test.c -o /tmp/atto-lifecycle-pilot
+          python3 test.py /tmp/atto-lifecycle-pilot
+
+  daemon-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify head and build actual daemon
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='DAEMON_INTEGRATION %H %T'
+          cargo build --bin atto-locald --no-default-features
+      - name: Actual daemon and host publisher lifecycle matrix
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 adapters/host_process_matrix.py --daemon target/debug/atto-locald
