@@ -21,3 +21,9 @@ env = "ATTO_LOCALD_RUNTIME_DIR"
 aliases = ["runtime-dir"]
 type = "string"
 help = "Private Unix runtime directory for generation discovery (exclusive with socket)"
+
+[flags.checkpoint_db]
+env = "ATTO_LOCALD_CHECKPOINT_DB"
+aliases = ["checkpoint-db"]
+type = "string"
+help = "Unix-only durable event capture database; exclusive with manual after/incarnation; no stdout replay"

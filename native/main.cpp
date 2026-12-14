@@ -60,6 +60,7 @@ public:
         auto env = QProcessEnvironment::systemEnvironment();
         // A new connection starts a clean replay; persistent incarnation/cursor not yet qualified.
         env.insert("ATTO_LOCALD_AFTER", "0");
+        env.remove("ATTO_LOCALD_CHECKPOINT_DB"); // GUI requires its stdout stream.
         env.remove("ATTO_LOCALD_INCARNATION"); // GUI uses the legacy fresh stream until v1 refinement.
         process.setProcessEnvironment(env);
         model.setStringList({});
