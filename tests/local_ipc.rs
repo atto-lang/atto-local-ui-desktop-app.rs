@@ -264,3 +264,57 @@ fn managed_discovery_survives_daemon_crash_without_socket_unlink() {
     assert_eq!(next_frame(&mut subscriber)["incarnation"],epoch);
     assert!(old.exists());
 }
+
+
+#[test]
+fn capture_client_restart_and_epoch_archive() {
+    let dir=tempfile::Builder::new().prefix("atto-capture-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let log=dir.path().join("events.jsonl");
+    let db=dir.path().join("events.sqlite");
+    let other=dir.path().join("other.sqlite");
+    let capture=dir.path().join("capture.sqlite");
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    let s1=dir.path().join("s1.sock");
+    let s2=dir.path().join("s2.sock");
+    fs::write(&log,"invalid\ninvalid\n").unwrap();
+    let spawn_capture=|socket:&Path| {
+        drop(connect(socket)); // wait for the listener to be bound
+        Daemon(Command::new(env!("CARGO_BIN_EXE_atto-local-listen"))
+            .env("ATTO_LOCALD_SOCKET",socket).env("ATTO_LOCALD_TOKEN",&token)
+            .env("ATTO_LOCALD_CHECKPOINT_DB",&capture)
+            .env_remove("ATTO_LOCALD_AFTER").env_remove("ATTO_LOCALD_INCARNATION")
+            .env_remove("ATTO_LOCALD_RUNTIME_DIR")
+            .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap())
+    };
+    let wait_capture=|child:&mut Daemon,after:i64,total:i64|->String {
+        let deadline=Instant::now()+Duration::from_secs(15);
+        loop {
+            assert!(child.0.try_wait().unwrap().is_none(),"capture exited early");
+            if let Ok(mut conn)=rusqlite::Connection::open_with_flags(&capture,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                conn.busy_timeout(Duration::from_millis(100)).unwrap();
+                if let Ok(tx)=conn.transaction() {
+                    let state=tx.query_row("SELECT incarnation,after_id FROM capture_state WHERE singleton=1",[],|r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?)));
+                    let count=tx.query_row("SELECT count(*) FROM capture_events",[],|r|r.get::<_,i64>(0));
+                    if let (Ok((epoch,cursor)),Ok(rows))=(state,count) {
+                        if cursor==after && rows==total { return epoch; }
+                    }
+                }
+            }
+            assert!(Instant::now()<deadline,"capture did not reach expected committed prefix");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let daemon=start_daemon(&log,&db,&s1,&token);
+    let mut first=spawn_capture(&s1);
+    let epoch=wait_capture(&mut first,2,2);
+    drop(first); // SIGKILL the actual listener; durable cursor survives
+    fs::OpenOptions::new().append(true).open(&log).unwrap().write_all(b"invalid\n").unwrap();
+    let mut second=spawn_capture(&s1);
+    assert_eq!(wait_capture(&mut second,3,3),epoch);
+    drop(second);
+    drop(daemon);
+    let _other_daemon=start_daemon(&log,&other,&s2,&token);
+    let mut third=spawn_capture(&s2);
+    assert_ne!(wait_capture(&mut third,3,6),epoch);
+}
