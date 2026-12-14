@@ -24,6 +24,8 @@ fn socket_path(root: &Path, generation: uuid::Uuid) -> io::Result<String> {
     let path = root.join(format!("d-{}.sock", generation.simple()));
     let name = path.to_str().ok_or_else(|| invalid("runtime path must be UTF-8"))?;
     endpoint::validate_parent(name)?;
+    // Validate platform sockaddr_un length up front, without creating a socket.
+    std::os::unix::net::SocketAddr::from_pathname(&path)?;
     Ok(name.to_owned())
 }
 
@@ -116,15 +118,16 @@ mod tests {
     use std::os::unix::{fs::{PermissionsExt, symlink}, net::UnixListener};
     #[test]
     fn publication_is_exclusive_and_replacement_preserves_old_socket() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::Builder::new().prefix("ag-").tempdir_in("/tmp").unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let first = Generation::acquire(dir.path()).unwrap();
         assert!(resolve(dir.path()).is_err());
         assert!(first.publish().is_err());
         let old = first.socket().to_owned();
         let first_id = first.id;
-        assert!(first.validate_storage(&dir.path().join("current"), Path::new("/outside")).is_err());
-        assert!(first.validate_storage(Path::new("/outside/db"), dir.path()).is_err());
+        let canonical = dir.path().canonicalize().unwrap();
+        assert!(first.validate_storage(&canonical.join("current"), Path::new("/outside")).is_err());
+        assert!(first.validate_storage(Path::new("/outside/db"), &canonical).is_err());
         let listener = UnixListener::bind(&old).unwrap();
         first.publish().unwrap();
         assert_eq!(resolve(dir.path()).unwrap(), old);
@@ -143,7 +146,7 @@ mod tests {
     }
     #[test]
     fn malformed_and_symlink_records_are_refused() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = tempfile::Builder::new().prefix("ag-").tempdir_in("/tmp").unwrap();
         fs::set_permissions(dir.path(), fs::Permissions::from_mode(0o700)).unwrap();
         let path = dir.path().join(CURRENT);
         let mut file = OpenOptions::new().write(true).create_new(true).mode(0o600).open(&path).unwrap();
