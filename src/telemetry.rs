@@ -498,6 +498,34 @@ mod tests {
         assert_eq!(replay(&db, 0).unwrap(), before);
     }
 
+    #[cfg(unix)]
+    #[test]
+    fn retirement_preflight_refuses_uncommitted_and_changed_bytes() {
+        use sha2::{Digest,Sha256};
+        use std::os::unix::fs::PermissionsExt;
+        use atto_local_ui::retirement::verify_sealed_segment;
+        let dir=tempfile::tempdir().unwrap();
+        let path=dir.path().join("events.jsonl");
+        let db=dir.path().join("events.sqlite");
+        let raw=format!("{}\n","x".repeat(256)).into_bytes();
+        std::fs::write(&path,&raw).unwrap();
+        std::fs::set_permissions(&path,std::fs::Permissions::from_mode(0o600)).unwrap();
+        let epoch=initialize_spool(&db,&path).unwrap();
+        let digest:[u8;32]=Sha256::digest(&raw).into();
+        let before=replay(&db,0).unwrap();
+        verify_sealed_segment(&db,&path,epoch,raw.len() as u64,&digest).unwrap();
+        assert!(verify_sealed_segment(&db,&path,uuid::Uuid::new_v4(),raw.len() as u64,&digest).is_err());
+        assert!(verify_sealed_segment(&db,&path,epoch,raw.len() as u64,&[0;32]).is_err());
+        let mut extra=raw.clone(); extra.extend_from_slice(b"partial");
+        std::fs::write(&path,&extra).unwrap();
+        assert!(verify_sealed_segment(&db,&path,epoch,raw.len() as u64,&digest).is_err());
+        let mut changed=raw.clone(); changed[0]=b'y';
+        std::fs::write(&path,&changed).unwrap();
+        assert!(verify_sealed_segment(&db,&path,epoch,raw.len() as u64,&digest).is_err());
+        assert_eq!(replay(&db,0).unwrap(),before);
+        assert_eq!(std::fs::read(&path).unwrap(),changed);
+    }
+
     #[test]
     fn refuses_foreign_database() {
         let dir = tempfile::tempdir().unwrap();
