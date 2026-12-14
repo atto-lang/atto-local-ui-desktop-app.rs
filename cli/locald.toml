@@ -21,3 +21,9 @@ env = "ATTO_LOCALD_PRODUCER_SOCKET"
 aliases = ["producer-socket"]
 type = "string"
 help = "Optional private producer-only lifecycle wake endpoint (Unix pilot)"
+
+[flags.runtime_dir]
+env = "ATTO_LOCALD_RUNTIME_DIR"
+aliases = ["runtime-dir"]
+type = "string"
+help = "Private Unix runtime directory for generation discovery (exclusive with socket)"

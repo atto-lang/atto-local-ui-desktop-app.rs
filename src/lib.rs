@@ -1,5 +1,7 @@
 pub mod config;
 pub mod endpoint;
+#[cfg(unix)]
+pub mod discovery;
 pub mod loss;
 pub mod process_registry;
 #[cfg(unix)]

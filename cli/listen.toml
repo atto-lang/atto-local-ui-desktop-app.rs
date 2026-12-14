@@ -15,3 +15,9 @@ env = "ATTO_LOCALD_INCARNATION"
 aliases = ["incarnation"]
 type = "string"
 help = "Opt into replay v1: new or the saved 32-character incarnation"
+
+[flags.runtime_dir]
+env = "ATTO_LOCALD_RUNTIME_DIR"
+aliases = ["runtime-dir"]
+type = "string"
+help = "Private Unix runtime directory for generation discovery (exclusive with socket)"
