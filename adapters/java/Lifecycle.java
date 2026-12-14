@@ -19,14 +19,10 @@ public final class Lifecycle implements AutoCloseable {
         return "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\"";
     }
 
-    private static boolean label(String s) {
-        return s != null && !s.isEmpty() && s.length() <= 256 &&
-            s.chars().allMatch(c -> c >= 32 && c <= 126);
-    }
 
     public Lifecycle(Path directory, String app) throws IOException {
         if (!System.getProperty("os.name").equals("Linux")) throw new IOException("Linux required");
-        if (!label(app) || !directory.isAbsolute()) throw new IOException("invalid enrollment");
+        if (!Labels.valid(app,256) || !directory.isAbsolute()) throw new IOException("invalid enrollment");
         var attrs = Files.readAttributes(directory, "unix:uid,mode,isDirectory", LinkOption.NOFOLLOW_LINKS);
         var status = Files.readAllLines(Path.of("/proc/self/status")).stream()
             .filter(s -> s.startsWith("Uid:")).findFirst().orElseThrow();
