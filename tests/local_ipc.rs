@@ -299,7 +299,7 @@ fn capture_client_restart_and_epoch_archive() {
                     if let (Ok((epoch,cursor)),Ok(rows))=(state,count) {
                         if cursor==after && rows==total { return epoch; }
                     }
-                }
+                };
             }
             assert!(Instant::now()<deadline,"capture did not reach expected committed prefix");
             thread::sleep(Duration::from_millis(25));
