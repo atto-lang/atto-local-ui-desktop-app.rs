@@ -1,4 +1,4 @@
-import json, pathlib, subprocess, tempfile, os
+import json, pathlib, subprocess, tempfile, os, hashlib
 with tempfile.TemporaryDirectory() as d:
     p=pathlib.Path(d)
     for mode,code in [('normal',0),('abrupt',7)]:
@@ -17,6 +17,21 @@ with tempfile.TemporaryDirectory() as d:
             assert r['data']['identity']['boot_id']==pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
             assert r['data']['identity']['pid_namespace']==os.readlink('/proc/self/ns/pid')
         assert rows[0]['data']['app']==('billing-"jvm\\test' if mode=='normal' else 'abrupt-jvm')
+        print('PASS',mode)
+    for mode in ['seal','seal_collision']:
+        before=set(p.iterdir())
+        subprocess.run(['java','-cp','.', 'LifecycleTest',d,mode],check=True)
+        new=set(p.iterdir())-before
+        assert len(new)==2
+        segment=next(x for x in new if x.suffix=='.jsonl')
+        seal=next(x for x in new if x.name.endswith('.seal.json'))
+        raw=segment.read_bytes()
+        if mode=='seal':
+            assert json.loads(seal.read_bytes())==dict(v=1,instance=segment.stem,segment=segment.name,bytes=str(len(raw)),sha256=hashlib.sha256(raw).hexdigest())
+            assert seal.stat().st_mode & 0o777 == 0o600 and seal.stat().st_nlink==1
+            assert [json.loads(l)['data']['phase'] for l in raw.split(b'\n') if l]==['start','heartbeat','exit']
+        else:
+            assert seal.read_text()=='untouched'
         print('PASS',mode)
     os.chmod(d,0o755); before=set(p.iterdir())
     subprocess.run(['java','-cp','.', 'LifecycleTest',d,'reject'],check=True)
