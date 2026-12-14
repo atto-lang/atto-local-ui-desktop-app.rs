@@ -69,7 +69,8 @@ def run_case(command, backend, mode, spool, collision, actual=None):
     require(raw.endswith(b"\n"), "unterminated segment")
     rows = [decode(line) for line in raw.split(b"\n")[:-1]]
     phases = ["start"] if mode == "abrupt" else ["start", "heartbeat", "exit"]
-    require([r["data"]["phase"] for r in rows] == phases, "lifecycle phases")
+    require([r["data"]["phase"] for r in rows] == phases,
+            f"{backend} {mode}: lifecycle phases {[r['data']['phase'] for r in rows]}")
     require([r["seq"] for r in rows] == list(range(1, len(rows)+1)), "sequence")
     for row in rows:
         require(row["pid"] == child.pid and row["instance"] == segment.stem
@@ -132,6 +133,7 @@ assert.throws(() => p.exitAndSeal());
                 actual = collision_mode if mode == "collision" else mode
                 controls += run_case(command, backend, mode, spool, collision, actual)
                 cases += 1
+                print(f'PASS {name} {mode}', flush=True)
         require((cases, controls) == (24, 42), "unexpected matrix cardinality")
         print(f"HOST_SEAL_MATRIX cases={cases} oracle_negative_controls={controls}")
 
