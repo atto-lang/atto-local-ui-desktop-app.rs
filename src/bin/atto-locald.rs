@@ -28,6 +28,7 @@ async fn main() -> Result<()> {
     // Initialize before accepting any replay clients.
     telemetry::ingest_spool(&db, &log)?;
     telemetry::reset_process_freshness(&db)?;
+    let incarnation = telemetry::incarnation(&db)?;
     let wake = Arc::new(Notify::new());
     let mut producer = start_producer(config.get("ATTO_LOCALD_PRODUCER_SOCKET"), &socket, &token, wake.clone())?;
     let token = Arc::new(token.into_bytes());
@@ -66,7 +67,7 @@ async fn main() -> Result<()> {
                     let token = token.clone();
                     tokio::spawn(async move {
                         let _permit = permit;
-                        let _ = subscribe(stream, db, token).await;
+                        let _ = subscribe(stream, db, token, incarnation).await;
                     });
                 }
             }
@@ -74,7 +75,7 @@ async fn main() -> Result<()> {
     }
 }
 
-async fn subscribe(mut stream: Stream, db: PathBuf, token: Arc<Vec<u8>>) -> Result<()> {
+async fn subscribe(mut stream: Stream, db: PathBuf, token: Arc<Vec<u8>>, incarnation: uuid::Uuid) -> Result<()> {
     #[cfg(unix)]
     atto_local_ui::endpoint::require_same_user(&stream)?;
     // Protocol v0: 32 token bytes + unsigned big-endian 64-bit last-seen ID.
@@ -82,20 +83,36 @@ async fn subscribe(mut stream: Stream, db: PathBuf, token: Arc<Vec<u8>>) -> Resu
     timeout(Duration::from_secs(3), stream.read_exact(&mut hello)).await??;
     let diff = hello[..32].iter().zip(token.iter()).fold(0u8, |a, (l, r)| a | (*l ^ *r));
     if diff != 0 { return Err(io::Error::new(io::ErrorKind::PermissionDenied, "invalid session").into()); }
-    let mut cursor = i64::try_from(u64::from_be_bytes(hello[32..].try_into()?))?;
+    let raw = u64::from_be_bytes(hello[32..].try_into()?);
+    // Reserved impossible v0 cursor: opt in to version 1 without guessing protocol.
+    let v1 = raw == u64::MAX;
+    let mut cursor = if v1 {
+        let mut resume = [0u8; 24];
+        timeout(Duration::from_secs(3), stream.read_exact(&mut resume)).await??;
+        let expected = uuid::Uuid::from_bytes(resume[..16].try_into()?);
+        let after = i64::try_from(u64::from_be_bytes(resume[16..].try_into()?))?;
+        let path = db.clone();
+        let accepted = tokio::task::spawn_blocking(move || telemetry::negotiate(&path, incarnation, expected, after)).await??;
+        let welcome = serde_json::json!({"type":"replay_hello","protocol":1,
+            "incarnation":incarnation.simple().to_string(),"after":accepted.to_string()}).to_string() + "\n";
+        timeout(Duration::from_secs(3), stream.write_all(welcome.as_bytes())).await??;
+        accepted
+    } else { i64::try_from(raw)? };
     let mut last_snapshot = None::<std::time::Instant>;
     loop {
-        if last_snapshot.is_none_or(|t| t.elapsed() >= Duration::from_secs(1)) {
-            let path=db.clone();
-            let snapshot=tokio::task::spawn_blocking(move || telemetry::process_snapshot(&path)).await??;
+        let due = last_snapshot.is_none_or(|t| t.elapsed() >= Duration::from_secs(1));
+        let path = db.clone();
+        let (snapshot, rows) = tokio::task::spawn_blocking(move || telemetry::replay_bound(&path, incarnation, cursor, due, v1)).await??;
+        if let Some(snapshot) = snapshot {
             timeout(Duration::from_secs(3),stream.write_all(snapshot.as_bytes())).await??;
             timeout(Duration::from_secs(3),stream.write_all(b"\n")).await??;
             last_snapshot=Some(std::time::Instant::now());
         }
-        let path = db.clone();
-        let rows = tokio::task::spawn_blocking(move || telemetry::replay(&path, cursor)).await??;
         if rows.is_empty() {
-            timeout(Duration::from_secs(3), stream.write_all(b"{\"type\":\"heartbeat\"}\n")).await??;
+            let heartbeat = if v1 {
+                serde_json::json!({"type":"heartbeat","incarnation":incarnation.simple().to_string()}).to_string() + "\n"
+            } else { "{\"type\":\"heartbeat\"}\n".to_owned() };
+            timeout(Duration::from_secs(3), stream.write_all(heartbeat.as_bytes())).await??;
             sleep(Duration::from_secs(1)).await;
         } else {
             for (id, json) in rows {

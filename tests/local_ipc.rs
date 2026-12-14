@@ -78,3 +78,85 @@ fn daemon_delivers_registry_snapshot_and_separates_producer() {
         other=>panic!("subscriber did not reject producer: {other:?}"),
     }
 }
+
+
+fn start_daemon(log:&Path, db:&Path, socket:&Path, token:&str)->Daemon {
+    Daemon(Command::new(env!("CARGO_BIN_EXE_atto-locald"))
+        .env("ATTO_LOCALD_LOG",log).env("ATTO_LOCALD_DB",db)
+        .env("ATTO_LOCALD_SOCKET",socket).env("ATTO_LOCALD_TOKEN",token)
+        .env_remove("ATTO_LOCALD_PRODUCER_SOCKET").env_remove("ATTO_LOCALD_PRODUCER_TOKEN")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap())
+}
+fn v1_connect(socket:&Path, token:&str, expected:uuid::Uuid, after:u64)->BufReader<UnixStream> {
+    let mut stream=connect(socket);
+    stream.write_all(token.as_bytes()).unwrap();
+    stream.write_all(&u64::MAX.to_be_bytes()).unwrap();
+    stream.write_all(expected.as_bytes()).unwrap();
+    stream.write_all(&after.to_be_bytes()).unwrap();
+    BufReader::new(stream)
+}
+fn next_frame(reader:&mut BufReader<UnixStream>)->Value {
+    let mut line=String::new();
+    assert!(reader.read_line(&mut line).unwrap()>0,"unexpected disconnect");
+    serde_json::from_str(&line).unwrap()
+}
+fn assert_v1_rows(reader:&mut BufReader<UnixStream>, epoch:&str, ids:&[&str]) {
+    for id in ids {
+        let deadline=Instant::now()+Duration::from_secs(10);
+        loop {
+            assert!(Instant::now()<deadline,"missing v1 event");
+            let frame=next_frame(reader);
+            assert_eq!(frame["incarnation"],epoch);
+            if frame.get("id").is_some() {
+                assert_eq!(frame["id"],*id);
+                break;
+            }
+        }
+    }
+}
+#[test]
+fn v1_restart_resume_and_new_database_reset() {
+    let dir=tempfile::Builder::new().prefix("atto-v1-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let log=dir.path().join("events.jsonl");
+    let db=dir.path().join("events.sqlite");
+    let other=dir.path().join("new.sqlite");
+    fs::write(&log,"invalid\ninvalid\n").unwrap();
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    let s1=dir.path().join("s1.sock");
+    let epoch;
+    {
+        let _daemon=start_daemon(&log,&db,&s1,&token);
+        let mut client=v1_connect(&s1,&token,uuid::Uuid::nil(),0);
+        let hello=next_frame(&mut client);
+        assert_eq!(hello["type"],"replay_hello");
+        assert_eq!(hello["protocol"],1);
+        assert_eq!(hello["after"],"0");
+        epoch=hello["incarnation"].as_str().unwrap().to_owned();
+        assert_v1_rows(&mut client,&epoch,&["1","2"]);
+    }
+    let saved=uuid::Uuid::parse_str(&epoch).unwrap();
+    let s2=dir.path().join("s2.sock");
+    {
+        let _daemon=start_daemon(&log,&db,&s2,&token);
+        let mut client=v1_connect(&s2,&token,saved,1);
+        let hello=next_frame(&mut client);
+        assert_eq!(hello["incarnation"],epoch);
+        assert_eq!(hello["after"],"1");
+        assert_v1_rows(&mut client,&epoch,&["2"]);
+        let mut invalid=v1_connect(&s2,&token,saved,3);
+        let mut line=String::new();
+        match invalid.read_line(&mut line) {
+            Ok(0)=>{}, Err(e) if matches!(e.kind(),std::io::ErrorKind::ConnectionReset|std::io::ErrorKind::BrokenPipe)=>{},
+            other=>panic!("future cursor not rejected: {other:?}"),
+        }
+    }
+    let s3=dir.path().join("s3.sock");
+    let _daemon=start_daemon(&log,&other,&s3,&token);
+    let mut client=v1_connect(&s3,&token,saved,2);
+    let hello=next_frame(&mut client);
+    assert_eq!(hello["after"],"0");
+    let new_epoch=hello["incarnation"].as_str().unwrap();
+    assert_ne!(new_epoch,epoch);
+    assert_v1_rows(&mut client,new_epoch,&["1","2"]);
+}

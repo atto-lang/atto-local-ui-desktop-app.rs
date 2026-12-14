@@ -47,6 +47,13 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
                 CREATE TABLE spool_cursor(path TEXT PRIMARY KEY, offset INTEGER NOT NULL);
                 CREATE TABLE telemetry(id INTEGER PRIMARY KEY AUTOINCREMENT, body TEXT NOT NULL);")?;
         } else if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+        // A legacy dedicated telemetry database acquires an identity exactly once.
+        // The identity and its schema are committed atomically.
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS replay_identity(
+            singleton INTEGER PRIMARY KEY CHECK(singleton=1), incarnation TEXT NOT NULL);")?;
+        tx.execute("INSERT OR IGNORE INTO replay_identity VALUES(1,?1)",
+            [uuid::Uuid::new_v4().simple().to_string()])?;
+        read_incarnation(&tx)?;
         tx.commit()?;
     }
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -124,15 +131,75 @@ pub fn reset_process_freshness(db: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn process_snapshot(db: &Path) -> Result<String> {
-    let conn=Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    conn.busy_timeout(Duration::from_millis(250))?;
-    conn.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
-    let app:i64=conn.query_row("PRAGMA application_id",[],|r|r.get(0))?;
-    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
-    Ok(atto_local_ui::process_registry::snapshot(&conn)?.to_string())
+fn read_incarnation(conn: &Connection) -> Result<uuid::Uuid> {
+    let id: String = conn.query_row("SELECT incarnation FROM replay_identity WHERE singleton=1", [], |r| r.get(0))?;
+    let parsed = uuid::Uuid::parse_str(&id)?;
+    if parsed.is_nil() || parsed.simple().to_string() != id {
+        return Err("invalid replay incarnation".into());
+    }
+    Ok(parsed)
 }
 
+fn open_replay(db: &Path) -> Result<Connection> {
+    let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
+    conn.busy_timeout(Duration::from_millis(250))?;
+    conn.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
+    let app: i64 = conn.query_row("PRAGMA application_id", [], |r| r.get(0))?;
+    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
+    Ok(conn)
+}
+
+pub fn incarnation(db: &Path) -> Result<uuid::Uuid> {
+    read_incarnation(&open_replay(db)?)
+}
+
+/// Resolve a requested cursor against the same read snapshot as the identity.
+pub fn negotiate(db: &Path, running: uuid::Uuid, expected: uuid::Uuid, after: i64) -> Result<i64> {
+    let mut conn = open_replay(db)?;
+    let tx = conn.transaction()?;
+    let actual = read_incarnation(&tx)?;
+    if actual != running { return Err("database incarnation changed; restart daemon".into()); }
+    if after < 0 || (expected.is_nil() && after != 0) { return Err("invalid resume cursor".into()); }
+    let accepted = if expected == actual { after } else { 0 };
+    let highest: i64 = tx.query_row("SELECT coalesce(max(id),0) FROM telemetry", [], |r| r.get(0))?;
+    if accepted > highest { return Err("cursor beyond committed rows".into()); }
+    tx.commit()?;
+    Ok(accepted)
+}
+
+/// Identity, optional registry snapshot and event rows share one SQLite read transaction.
+/// This avoids check-then-reopen races between identity verification and reading rows.
+pub fn replay_bound(db: &Path, expected: uuid::Uuid, cursor: i64, snapshot: bool, v1: bool)
+    -> Result<(Option<String>, Vec<(i64, String)>)> {
+    let mut conn = open_replay(db)?;
+    let tx = conn.transaction()?;
+    if read_incarnation(&tx)? != expected { return Err("database incarnation changed; restart daemon".into()); }
+    let epoch = expected.simple().to_string();
+    let snapshot = if snapshot {
+        let mut value = atto_local_ui::process_registry::snapshot(&tx)?;
+        if v1 { value["incarnation"] = json!(epoch); }
+        Some(value.to_string())
+    } else { None };
+    let mut result = Vec::new();
+    {
+        let mut stmt = tx.prepare("SELECT id, body FROM telemetry WHERE id > ?1 ORDER BY id LIMIT ?2")?;
+        let rows = stmt.query_map(params![cursor, BATCH as i64], |r| Ok((r.get::<_,i64>(0)?,r.get::<_,String>(1)?)))?;
+        let mut next = cursor;
+        for row in rows {
+            let (id, body) = row?;
+            if v1 && next.checked_add(1) != Some(id) { return Err("noncontiguous replay rows".into()); }
+            let value: Value = serde_json::from_str(&body)?;
+            let envelope = if v1 { json!({"incarnation":epoch,"id":id.to_string(),"record":value}) }
+                else { json!({"id":id,"record":value}) };
+            result.push((id, envelope.to_string()));
+            next = id;
+        }
+    }
+    tx.commit()?;
+    Ok((snapshot, result))
+}
+
+#[cfg(test)]
 pub fn replay(db: &Path, cursor: i64) -> Result<Vec<(i64, String)>> {
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
     conn.busy_timeout(Duration::from_millis(250))?;
@@ -198,6 +265,32 @@ mod tests {
         std::fs::write(dir.path().join("a-002.jsonl"), "invalid\n").unwrap();
         ingest_spool(&db, dir.path()).unwrap();
         assert_eq!(replay(&db, 0).unwrap().len(), 4);
+    }
+
+    #[test]
+    fn persistent_incarnation_and_bound_replay() {
+        let dir = tempfile::tempdir().unwrap();
+        let log = dir.path().join("events.jsonl");
+        let a = dir.path().join("a.sqlite");
+        let b = dir.path().join("b.sqlite");
+        std::fs::write(&log, "invalid\ninvalid\n").unwrap();
+        ingest(&a, &log).unwrap();
+        let old = incarnation(&a).unwrap();
+        ingest(&a, &log).unwrap();
+        assert_eq!(incarnation(&a).unwrap(), old);
+        assert_eq!(negotiate(&a, old, old, 1).unwrap(), 1);
+        assert!(negotiate(&a, old, old, 3).is_err());
+        assert!(negotiate(&a, old, uuid::Uuid::nil(), 1).is_err());
+        let (_, rows) = replay_bound(&a, old, 1, false, true).unwrap();
+        let row: Value = serde_json::from_str(&rows[0].1).unwrap();
+        assert_eq!(row["id"], "2");
+        assert_eq!(row["incarnation"], old.simple().to_string());
+        ingest(&b, &log).unwrap();
+        let new = incarnation(&b).unwrap();
+        assert_ne!(old, new);
+        assert_eq!(negotiate(&b, new, old, 2).unwrap(), 0);
+        assert!(negotiate(&b, old, old, 2).is_err());
+        assert!(replay_bound(&b, old, 0, true, true).is_err());
     }
 
     #[test]

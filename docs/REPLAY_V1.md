@@ -1,0 +1,11 @@
+# Replay v1 candidate (opt-in)
+
+The existing desktop listener remains v0 by default. V0 replay from a nonzero cursor is not incarnation-safe across daemon/database replacement. Use v1 for a durable consumer; the native Qt shell still starts a fresh v0 replay from zero.
+
+V1 request: existing 32 ASCII token bytes, reserved unsigned big-endian u64 maximum, 16 bytes expected database UUID (all zero for fresh), then unsigned big-endian u64 last applied row ID (must fit signed i64). The UUID is a database identity, NOT a credential. The server checks the existing token and Unix peer UID before reading the v1 extension.
+
+Server replies with a JSONL replay_hello object (protocol=1, incarnation=32 lowercase hex digits, after=decimal string). An old incarnation resets the accepted cursor to zero; a matching cursor above the highest committed row is refused. Fresh requests with nonzero cursor are refused. Event IDs are decimal strings in v1 to avoid JavaScript number truncation. Every event, snapshot and heartbeat carries the incarnation. Consumers must validate the welcome, discard incompatible local state, enforce contiguous same-incarnation event application and persist the pair atomically with their application data. The CLI forwards frames and does not persist or acknowledge application state.
+
+The daemon initializes a UUID once in the dedicated SQLite database's schema transaction, pins that UUID on startup, and reads identity, registry snapshot and rows from one read transaction. A connection encountering a different incarnation fails closed; restart the daemon to use a different database. Do not replace, restore, copy, truncate or edit a running database: identical-incarnation copies/restores, spool replacement and malicious same-user path mutation remain outside this prototype. No network fallback or new commands.
+
+Run `atto-local-listen --incarnation new --after 0` with existing environment configuration; resume with `--incarnation <saved-uuid> --after <saved-id>`. Windows peer authorization remains unqualified; v1 does not strengthen it. This is an implementation candidate stacked on the native registry PR #4. The existing bounded reference model in PR #7 is complementary; actual Rust tests and end-to-end client refinement remain required.

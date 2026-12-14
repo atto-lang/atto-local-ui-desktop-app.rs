@@ -9,3 +9,9 @@ env = "ATTO_LOCALD_AFTER"
 aliases = ["after"]
 type = "string"
 help = "Last applied record ID"
+
+[flags.incarnation]
+env = "ATTO_LOCALD_INCARNATION"
+aliases = ["incarnation"]
+type = "string"
+help = "Opt into replay v1: new or the saved 32-character incarnation"
