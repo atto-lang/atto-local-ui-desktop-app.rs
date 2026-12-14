@@ -43,6 +43,8 @@ jobs:
       - name: IPC test reader unit checks (not daemon evidence)
         working-directory: adapters
         run: python3 -m unittest -v test_frames
+      - name: Finite frame partition model and negative controls
+        run: python3 formal/frame_model.py
       - name: Cross-host live, zombie and reaped identity matrix
         run: |
           set -euo pipefail
