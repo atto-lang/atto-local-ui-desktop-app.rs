@@ -1,0 +1,42 @@
+name: Linux host lifecycle publishers (HOST_ONLY)
+on:
+  push:
+    paths: ['adapters/**', 'formal/registry_model.py', '.github/workflows/host-lifecycle.yml']
+  pull_request:
+    paths: ['adapters/**', 'formal/registry_model.py', '.github/workflows/host-lifecycle.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  host:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify exact checkout and Linux environment
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          test "$(uname -s)" = Linux
+          git log -1 --format='HOST_ONLY %H %T'
+          git hash-object adapters/node/*.mjs adapters/java/Lifecycle.java adapters/java/LifecycleTest.java adapters/java/test.py formal/registry_model.py
+          node --version
+          python3 --version
+      - name: Node lifecycle real child tests
+        run: node --test adapters/node/process-lifecycle.test.mjs
+      - name: Java 21 lifecycle real child tests
+        working-directory: adapters/java
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          javac -version
+          javac -Xlint:all -Werror Lifecycle.java LifecycleTest.java
+          python3 test.py
+      - name: Registry reference and three negative controls
+        run: python3 formal/registry_model.py
