@@ -57,7 +57,7 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          python3 adapters/host_process_matrix.py
+          python3 adapters/host_process_matrix.py --extended-labels
 
   native:
     runs-on: ubuntu-24.04

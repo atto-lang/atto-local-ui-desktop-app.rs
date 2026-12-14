@@ -8,7 +8,7 @@ C_MAIN = r'''#include "lifecycle.h"
 #include <stdio.h>
 int main(int argc, char **argv) {
     AttoLifecycle p;
-    if (argc != 2 || atto_lifecycle_open(&p, argv[1], "matrix-service", "llvm")) return 1;
+    if (argc != 3 || atto_lifecycle_open(&p, argv[1], argv[2], "llvm")) return 1;
     puts("READY"); fflush(stdout);
     if (getchar() != '\n') return 2;
     if (atto_lifecycle_heartbeat(&p) || atto_lifecycle_exit(&p)) return 3;
@@ -18,7 +18,7 @@ int main(int argc, char **argv) {
 JAVA_MAIN = '''import java.nio.file.Path;
 public final class MatrixMain {
     public static void main(String[] args) throws Exception {
-        try (var p = new Lifecycle(Path.of(args[0]), "matrix-service")) {
+        try (var p = new Lifecycle(Path.of(args[0]), args[1])) {
             System.out.println("READY"); System.out.flush();
             if (System.in.read() != 10) throw new IllegalStateException("expected newline");
             p.heartbeat(); p.exit();
@@ -27,7 +27,7 @@ public final class MatrixMain {
 }
 '''
 NODE_MAIN = '''import {openLifecycle} from './process-lifecycle.mjs';
-const p=openLifecycle({directory:process.argv[2],app:'matrix-service',backend:'wasm'});
+const p=openLifecycle({directory:process.argv[2],app:process.argv[3],backend:'wasm'});
 console.log('READY');
 for await (const chunk of process.stdin) {
     if (!chunk.includes(10)) throw Error('expected newline');
@@ -41,9 +41,9 @@ def observe(pid):
     return fields[0], int(fields[19])
 
 
-def run_case(cmd, backend, spool, abrupt, daemon=None):
+def run_case(cmd, backend, spool, abrupt, daemon=None, app="matrix-service"):
     before = set(spool.iterdir())
-    p = subprocess.Popen([*cmd, str(spool)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+    p = subprocess.Popen([*cmd, str(spool), app], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
         assert select.select([p.stdout], [], [], 10)[0], 'startup timed out'
         assert p.stdout.readline() == b'READY\n'
@@ -52,7 +52,7 @@ def run_case(cmd, backend, spool, abrupt, daemon=None):
         path = new.pop()
         row = json.loads(path.read_text())
         assert row['pid'] == p.pid and row['instance'] == path.stem
-        assert row['data']['app'] == 'matrix-service' and row['data']['backend'] == backend
+        assert row['data']['app'] == app and row['data']['backend'] == backend
         assert row['data']['phase'] == 'start' and row['seq'] == 1
         birth = row['data']['identity']
         assert birth['boot_id'] == pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
@@ -80,10 +80,13 @@ def run_case(cmd, backend, spool, abrupt, daemon=None):
                 zombie_status = 'unknown' if abrupt else 'exit_reported_unverified'
             daemon.expect(row['instance'], p.pid, zombie_status, not abrupt)
         assert p.wait(timeout=5) == (-9 if abrupt else 0)
-        rows = [json.loads(x) for x in path.read_text().splitlines()]
+        # JSONL uses literal LF, not Unicode's broader line boundaries.
+        raw = path.read_bytes()
+        assert raw.endswith(b'\n')
+        rows = [json.loads(x) for x in raw.split(b'\n')[:-1]]
         assert [r['data']['phase'] for r in rows] == (['start'] if abrupt else ['start', 'heartbeat', 'exit'])
         assert [r['seq'] for r in rows] == list(range(1, len(rows)+1))
-        assert all(r['data']['identity'] == birth and r['instance'] == row['instance'] for r in rows)
+        assert all(r['data']['identity'] == birth and r['instance'] == row['instance'] and r['data']['app'] == app and r['data']['backend'] == backend for r in rows)
         # Never assert that a recycled PID identifies this process.
         try:
             assert observe(p.pid)[1] != birth['start_ticks']
@@ -93,7 +96,7 @@ def run_case(cmd, backend, spool, abrupt, daemon=None):
             final_status = 'disappeared_without_exit' if abrupt else 'reported_exit_confirmed'
             daemon.expect(row['instance'], p.pid, final_status, not abrupt)
             daemon.verify_database(row['instance'], p.pid, not abrupt, final_status)
-        print(f'PASS {backend} {"abrupt" if abrupt else "normal"}: live -> zombie -> reaped; zombie namespace {zombie_ns}')
+        print(f'PASS {backend} {"abrupt" if abrupt else "normal"} label_bytes={len(app.encode())}: live -> zombie -> reaped; zombie namespace {zombie_ns}')
     finally:
         if p.returncode is None:
             p.kill(); p.wait(timeout=5)
@@ -105,7 +108,12 @@ def main():
     assert os.uname().sysname == 'Linux'
     parser = argparse.ArgumentParser()
     parser.add_argument('--daemon', help='explicit path to the compiled local daemon')
+    parser.add_argument('--extended-labels', action='store_true', help='also exercise escaped Unicode and 256-byte labels')
     args = parser.parse_args()
+    labels = ['matrix-service']
+    if args.extended_labels:
+        labels += ['é😀"\\\u2028', ('"\\' * 128)]
+    assert all(len(label.encode('utf-8')) <= 256 for label in labels)
     with tempfile.TemporaryDirectory(prefix='atto-host-matrix-') as temp, ExitStack() as stack:
         work = pathlib.Path(temp)
         spool = work / 'spool'; spool.mkdir(mode=0o700)
@@ -118,12 +126,14 @@ def main():
         (work / 'labels.mjs').write_bytes((ROOT / 'node/labels.mjs').read_bytes())
         subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(work), str(ROOT/'java/Lifecycle.java'), str(ROOT/'java/Labels.java'), str(work/'MatrixMain.java')], check=True)
         for cmd, backend in [(['node', str(work/'matrix.mjs')], 'wasm'), (['java', '-cp', str(work), 'MatrixMain'], 'java')]:
-            for abrupt in (False, True): run_case(cmd, backend, spool, abrupt, daemon)
+            for app in labels:
+                for abrupt in (False, True): run_case(cmd, backend, spool, abrupt, daemon, app)
         for cc in ('gcc', 'clang'):
             for opt in ('-O0', '-O2'):
                 exe = work / f'{cc}{opt}'
                 subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', opt, '-I', str(ROOT/'native'), str(ROOT/'native/lifecycle.c'), str(ROOT/'native/labels.c'), str(work/'matrix.c'), '-o', str(exe)], check=True)
-                for abrupt in (False, True): run_case([str(exe)], 'llvm', spool, abrupt, daemon)
-        print('PASS 12 real child lifecycle checks' + (' with compiled daemon IPC and SQLite' if daemon else ' (HOST_ONLY)'))
+                for app in labels:
+                    for abrupt in (False, True): run_case([str(exe)], 'llvm', spool, abrupt, daemon, app)
+        print(f'PASS {12 * len(labels)} real child lifecycle checks' + (' with compiled daemon IPC and SQLite' if daemon else ' (HOST_ONLY)'))
 
 if __name__ == '__main__': main()
