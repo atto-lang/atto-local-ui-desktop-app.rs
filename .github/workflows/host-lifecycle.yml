@@ -38,6 +38,8 @@ jobs:
           javac -version
           javac -Xlint:all -Werror Labels.java Lifecycle.java LifecycleTest.java
           python3 test.py
+      - name: Shared host seal receipt oracle
+        run: python3 adapters/seal_matrix.py
       - name: Producer seal reference and six negative controls
         run: node formal/producer_seal_model.mjs
       - name: Archive crash reference and five negative controls

@@ -20,6 +20,7 @@ public final class LifecycleTest {
         }
         if (args[1].equals("seal_collision")) {
             try (var lifecycle = new Lifecycle(dir, "collision-jvm")) {
+                lifecycle.heartbeat();
                 Path target = lifecycle.path.resolveSibling(lifecycle.path.getFileName().toString().replace(".jsonl", ".seal.json"));
                 Files.writeString(target, "untouched", StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
                 try { lifecycle.exitAndSeal(); throw new AssertionError("overwrote seal"); }
