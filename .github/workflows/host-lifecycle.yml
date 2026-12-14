@@ -93,7 +93,7 @@ jobs:
           git log -1 --format='HOST_ONLY %H %T'
           git hash-object lifecycle.c lifecycle.h test.c test.py
           "$CC" --version
-          "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -"$OPT" lifecycle.c labels.c test.c -o /tmp/atto-lifecycle-pilot
+          "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -"$OPT" lifecycle.c labels.c test.c -lcrypto -o /tmp/atto-lifecycle-pilot
           python3 test.py /tmp/atto-lifecycle-pilot
 
   daemon-integration:

@@ -17,3 +17,7 @@ Bounded seal reference `node formal/producer_seal_model.mjs`: 30 reachable state
 
 ## Lease and partial namespace persistence refinement
 `node formal/archive_namespace_model.mjs` complements the Python reference with explicit coordinator lease loss, independent survival or loss of unsynced namespace changes, and durable intent retention. It explores 20 states and 54 transitions and rejects five negative controls (overwrite, unlink before archive sync, premature completion, lost intent, lost durable archive). Starts with a trusted sealed, fully ingested segment. Assumes a single cooperating lease owner, durable DB intent, no external writers to sealed content, no media corruption except explicit mutant, and directory synchronization semantics. No production change, authorization to retire, or physical persistence proof.
+
+## Native C seal candidate
+
+The C host publisher now uses OpenSSL EVP for incremental SHA-256 of synchronized rows and an explicit `atto_lifecycle_exit_and_seal` operation. It retains the original directory descriptor and checks the named segment identity/size before closing, then synchronizes and publishes the same v1 receipt as Node/JVM. A collision fails closed. Local native tests cover normal/abrupt exit, seal digest, collisions, terminality and private directory rejection under GCC/Clang O0/O2 UBSan (20 scenarios). This is host-only and does not establish compiler-generated publisher parity, authentication, physical crash durability, or retirement authorization.

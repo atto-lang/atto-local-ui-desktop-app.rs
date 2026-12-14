@@ -131,7 +131,7 @@ def main():
         for cc in ('gcc', 'clang'):
             for opt in ('-O0', '-O2'):
                 exe = work / f'{cc}{opt}'
-                subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', opt, '-I', str(ROOT/'native'), str(ROOT/'native/lifecycle.c'), str(ROOT/'native/labels.c'), str(work/'matrix.c'), '-o', str(exe)], check=True)
+                subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', opt, '-I', str(ROOT/'native'), str(ROOT/'native/lifecycle.c'), str(ROOT/'native/labels.c'), str(work/'matrix.c'), '-lcrypto', '-o', str(exe)], check=True)
                 for app in labels:
                     for abrupt in (False, True): run_case([str(exe)], 'llvm', spool, abrupt, daemon, app)
         print(f'PASS {12 * len(labels)} real child lifecycle checks' + (' with compiled daemon IPC and SQLite' if daemon else ' (HOST_ONLY)'))
