@@ -13,6 +13,8 @@ This repository owns and ships the Rust local IPC daemon (`atto-locald`) alongsi
 
 See [local daemon](docs/LOCAL_DAEMON.md), [transport boundary](docs/LOCAL_TRANSPORT_BOUNDARY.md), and [process registry](docs/PROCESS_REGISTRY.md). The browser preview below is optional and separate from the native product.
 
+Linux: [opt-in systemd user service](docs/LINUX_USER_SERVICE.md), with [private subscriber capability file](docs/CAPABILITY_FILE.md).
+
 ## Optional browser preview development run
 
 Build and install a compatible atto-index binary from [atto-index.rs](https://github.com/atto-lang/atto-index.rs). In your Atto workspace run `atto-index update .` using a compatible compiler (or use the index project's documented fixture ingestion smoke test). Then:
