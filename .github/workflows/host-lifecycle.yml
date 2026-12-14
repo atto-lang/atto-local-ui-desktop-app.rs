@@ -44,7 +44,9 @@ jobs:
         working-directory: adapters
         run: python3 -m unittest -v test_frames
       - name: Finite frame partition model and negative controls
-        run: python3 formal/frame_model.py
+        run: |
+          python3 formal/frame_model.py
+          python3 formal/unicode_record_model.py
       - name: Shared UTF-8 label and JSON oracle
         run: |
           set -euo pipefail
