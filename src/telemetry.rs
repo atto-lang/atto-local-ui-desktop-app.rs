@@ -199,16 +199,6 @@ pub fn replay_bound(db: &Path, expected: uuid::Uuid, cursor: i64, snapshot: bool
     Ok((snapshot, result))
 }
 
-#[allow(dead_code)]
-pub fn process_snapshot(db: &Path) -> Result<String> {
-    let conn=Connection::open_with_flags(db,OpenFlags::SQLITE_OPEN_READ_ONLY)?;
-    conn.busy_timeout(Duration::from_millis(250))?;
-    conn.execute_batch("PRAGMA query_only=ON; PRAGMA trusted_schema=OFF;")?;
-    let app:i64=conn.query_row("PRAGMA application_id",[],|r|r.get(0))?;
-    if app != 1096045644 { return Err("not a dedicated telemetry database".into()); }
-    Ok(atto_local_ui::process_registry::snapshot(&conn)?.to_string())
-}
-
 #[cfg(test)]
 pub fn replay(db: &Path, cursor: i64) -> Result<Vec<(i64, String)>> {
     let conn = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)?;
