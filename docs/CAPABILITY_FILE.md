@@ -1,0 +1,5 @@
+# Subscriber capability file
+
+Both Rust binaries accept `--token-file /absolute/private/path` or `ATTO_LOCALD_TOKEN_FILE`. This is Unix-only and exclusive with the legacy `ATTO_LOCALD_TOKEN` environment variable. The producer-only capability remains separately configured. The file contains exactly 32 hexadecimal characters, optionally followed by one LF. No spaces, extra records, symlink, hard link, nonregular file, public permissions or public immediate parent are allowed. The descriptor is checked after an O_NOFOLLOW/nonblocking open; reads are bounded to 34 bytes. The secret is never printed or passed in command-line arguments. The path itself is not a secret. The file must be provisioned by the operator; never overwrite a live capability to rotate it without coordinating client and daemon restart.
+
+Trusted local filesystem and cooperating same-user configuration only; hostile same-user mutation and ancestor races remain out of scope. Windows uses its existing environment path only and peer authorization remains unqualified. Tests pending.

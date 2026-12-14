@@ -12,7 +12,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET", "ATTO_LOCALD_PRODUCER_SOCKET", "ATTO_LOCALD_RUNTIME_DIR"])? else { return Ok(()); };
+    let Some(config) = atto_local_ui::config::Config::load("atto-locald", include_str!("../../cli/locald.toml"), &["ATTO_LOCALD_LOG", "ATTO_LOCALD_DB", "ATTO_LOCALD_SOCKET", "ATTO_LOCALD_PRODUCER_SOCKET", "ATTO_LOCALD_RUNTIME_DIR", "ATTO_LOCALD_TOKEN_FILE"])? else { return Ok(()); };
     let log = PathBuf::from(config.required("ATTO_LOCALD_LOG")?).canonicalize()?;
     if !log.is_file() && !log.is_dir() { return Err("log must be an existing file or spool directory".into()); }
     let db = PathBuf::from(config.required("ATTO_LOCALD_DB")?);
@@ -29,10 +29,7 @@ async fn main() -> Result<()> {
     #[cfg(not(unix))]
     let socket = config.required("ATTO_LOCALD_SOCKET")?;
     atto_local_ui::endpoint::validate_parent(&socket)?;
-    let token = std::env::var("ATTO_LOCALD_TOKEN")?;
-    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
-        return Err("ATTO_LOCALD_TOKEN must be 32 random hexadecimal characters".into());
-    }
+    let token = atto_local_ui::capability::subscriber(config.get("ATTO_LOCALD_TOKEN_FILE"))?;
     #[cfg(unix)]
     let (db, lease) = atto_local_ui::endpoint::acquire_database_lease(&db)?;
     #[cfg(unix)]

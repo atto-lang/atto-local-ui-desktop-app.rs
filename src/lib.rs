@@ -1,5 +1,6 @@
 pub mod config;
 pub mod endpoint;
+pub mod capability;
 #[cfg(unix)]
 pub mod discovery;
 pub mod loss;
