@@ -38,6 +38,8 @@ jobs:
           javac -version
           javac -Xlint:all -Werror Labels.java Lifecycle.java LifecycleTest.java
           python3 test.py
+      - name: Producer seal reference and six negative controls
+        run: node formal/producer_seal_model.mjs
       - name: Registry reference and three negative controls
         run: python3 formal/registry_model.py
       - name: IPC test reader unit checks (not daemon evidence)
