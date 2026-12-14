@@ -45,8 +45,9 @@ class DaemonProbe:
         self.path = work / 's.sock'
         self.child = None
         self.sock = None
-        # The current daemon requires at least one segment at startup.
-        (spool / 'empty.jsonl').touch(exist_ok=False)
+        # Startup must work before any publisher has created its first segment.
+        if any(spool.iterdir()):
+            raise AssertionError('fixture spool must start empty')
         token = secrets.token_hex(16)
         env = dict(os.environ)
         for key in tuple(env):
@@ -89,7 +90,7 @@ class DaemonProbe:
                 self.child.kill()
                 self.child.wait(timeout=5)
 
-    def expect(self, instance, pid, status, exited):
+    def expect(self, instance, pid, status, exited, app, backend):
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:
             frame = self.frames.next(deadline)
@@ -101,13 +102,14 @@ class DaemonProbe:
                 if row['instance'] != instance:
                     continue
                 assert row['pid'] == pid
+                assert row['app'] == app and row['backend'] == backend
                 if (row['status'] == status and row['observation_fresh'] is True
                         and row['reported_exit'] is exited):
                     return
         raise TimeoutError(f'expected registry status {status}')
 
-    def verify_database(self, instance, pid, exited, status):
+    def verify_database(self, instance, pid, exited, status, app, backend):
         with sqlite3.connect(self.db.as_uri() + '?mode=ro', uri=True) as conn:
-            result = conn.execute('SELECT pid, last_seq, reported_exit, observed FROM process_registry WHERE instance=?',
+            result = conn.execute('SELECT pid, last_seq, reported_exit, observed, app, backend FROM process_registry WHERE instance=?',
                                   (instance,)).fetchone()
-            assert result == (pid, f'{3 if exited else 1:020}', int(exited), status), result
+            assert result == (pid, f'{3 if exited else 1:020}', int(exited), status, app, backend), result
