@@ -40,6 +40,8 @@ jobs:
           python3 test.py
       - name: Producer seal reference and six negative controls
         run: node formal/producer_seal_model.mjs
+      - name: Archive crash reference and five negative controls
+        run: python3 formal/archive_crash_model.py
       - name: Registry reference and three negative controls
         run: python3 formal/registry_model.py
       - name: IPC test reader unit checks (not daemon evidence)
