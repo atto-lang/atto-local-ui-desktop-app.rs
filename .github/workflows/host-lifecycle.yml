@@ -1,9 +1,9 @@
-name: Linux host lifecycle publishers (HOST_ONLY)
+name: Linux host publishers and actual daemon interoperability
 on:
   push:
-    paths: ['adapters/**', 'formal/registry_model.py', '.github/workflows/host-lifecycle.yml']
+    paths: ['adapters/**', 'formal/**', 'src/**', 'tests/local_ipc.rs', 'cli/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/host-lifecycle.yml']
   pull_request:
-    paths: ['adapters/**', 'formal/registry_model.py', '.github/workflows/host-lifecycle.yml']
+    paths: ['adapters/**', 'formal/**', 'src/**', 'tests/local_ipc.rs', 'cli/**', 'Cargo.toml', 'Cargo.lock', '.github/workflows/host-lifecycle.yml']
   workflow_dispatch:
 permissions:
   contents: read
@@ -111,4 +111,4 @@ jobs:
           set -euo pipefail
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
-          python3 adapters/host_process_matrix.py --daemon target/debug/atto-locald
+          python3 adapters/host_process_matrix.py --daemon target/debug/atto-locald --extended-labels

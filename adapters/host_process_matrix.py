@@ -59,7 +59,7 @@ def run_case(cmd, backend, spool, abrupt, daemon=None, app="matrix-service"):
         assert birth['pid_namespace'] == os.readlink(f'/proc/{p.pid}/ns/pid')
         assert observe(p.pid)[1] == birth['start_ticks'] and observe(p.pid)[0] != 'Z'
         if daemon:
-            daemon.expect(row['instance'], p.pid, 'running_observed', False)
+            daemon.expect(row['instance'], p.pid, 'running_observed', False, app, backend)
         if abrupt:
             p.kill()
         else:
@@ -78,7 +78,7 @@ def run_case(cmd, backend, spool, abrupt, daemon=None, app="matrix-service"):
                 zombie_status = 'zombie_observed' if abrupt else 'exit_reported_still_present'
             else:
                 zombie_status = 'unknown' if abrupt else 'exit_reported_unverified'
-            daemon.expect(row['instance'], p.pid, zombie_status, not abrupt)
+            daemon.expect(row['instance'], p.pid, zombie_status, not abrupt, app, backend)
         assert p.wait(timeout=5) == (-9 if abrupt else 0)
         # JSONL uses literal LF, not Unicode's broader line boundaries.
         raw = path.read_bytes()
@@ -94,8 +94,8 @@ def run_case(cmd, backend, spool, abrupt, daemon=None, app="matrix-service"):
             pass
         if daemon:
             final_status = 'disappeared_without_exit' if abrupt else 'reported_exit_confirmed'
-            daemon.expect(row['instance'], p.pid, final_status, not abrupt)
-            daemon.verify_database(row['instance'], p.pid, not abrupt, final_status)
+            daemon.expect(row['instance'], p.pid, final_status, not abrupt, app, backend)
+            daemon.verify_database(row['instance'], p.pid, not abrupt, final_status, app, backend)
         print(f'PASS {backend} {"abrupt" if abrupt else "normal"} label_bytes={len(app.encode())}: live -> zombie -> reaped; zombie namespace {zombie_ns}')
     finally:
         if p.returncode is None:
