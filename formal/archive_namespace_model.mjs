@@ -32,13 +32,17 @@ function explore(mutant="none"){
     }
     if(mutant==="drop-intent"&&s.intent)add("forget",{intent:false});
     if(mutant==="lose-archive"&&s.archiveDurable==="match"&&!s.activeDurable)add("lose",{archive:"absent",archiveDurable:"absent"});
-    add("crash",{lease:false,active:s.activeDurable,archive:s.archiveDurable,conflict:false});
+    // Unsynced changes may survive or disappear independently at crash.
+    for(const active of new Set([s.activeDurable,s.active]))
+      for(const archive of new Set([s.archiveDurable,s.archive]))
+        add("crash",{lease:false,active,activeDurable:active,archive,archiveDurable:archive,conflict:false});
     for(const [action,n] of next){edges++;assert(s,n,action);const k=key(n);if(!seen.has(k)){seen.add(k);q.push(n);}}
   }
   return {states:seen.size,edges};
 }
 const expected={"overwrite":"unsafe publication","early-unlink":"unauthorized retirement","early-complete":"premature completion","drop-intent":"intent lost","lose-archive":"durable data loss"};
 const result=explore();
-if(result.states!==20||result.edges!==50)throw Error('baseline changed');
+if(result.states!==20||result.edges!==54)throw Error('baseline changed');
+
 for(const [m,e] of Object.entries(expected)){let got;try{explore(m)}catch(err){got=err.message}if(got!==e)throw Error(m+': '+got+' expected '+e)}
 console.log(JSON.stringify({result,mutants:Object.keys(expected).length}));
