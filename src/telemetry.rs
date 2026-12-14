@@ -7,6 +7,8 @@ use std::{fs::File, io::{BufRead, BufReader, Read, Seek, SeekFrom}, path::{Path,
 type Result<T> = std::result::Result<T, Box<dyn std::error::Error + Send + Sync>>;
 const MAX_LINE: u64 = 16 * 1024;
 const BATCH: usize = 64;
+#[cfg(unix)]
+const ANCHOR: usize = 128;
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -54,6 +56,10 @@ fn initialize(db: &Path) -> Result<Connection> {
         tx.execute("INSERT OR IGNORE INTO replay_identity VALUES(1,?1)",
             [uuid::Uuid::new_v4().simple().to_string()])?;
         read_incarnation(&tx)?;
+        #[cfg(unix)]
+        tx.execute_batch("CREATE TABLE IF NOT EXISTS spool_identity(
+            path TEXT PRIMARY KEY, file_key TEXT NOT NULL, anchor_digest BLOB NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS spool_identity_unique_file ON spool_identity(file_key);")?;
         tx.commit()?;
     }
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -84,6 +90,76 @@ pub fn ingest(db: &Path, log: &Path) -> Result<()> {
     ingest_on_connection(&mut conn, log, expected)
 }
 
+#[cfg(unix)]
+fn open_spool(log: &Path) -> Result<File> {
+    use std::os::unix::fs::{MetadataExt, OpenOptionsExt};
+    let file = std::fs::OpenOptions::new().read(true)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK | libc::O_CLOEXEC)
+        .open(log)?;
+    let meta = file.metadata()?;
+    if !meta.is_file() || meta.nlink() != 1 {
+        return Err("spool must be a single-link regular file".into());
+    }
+    Ok(file)
+}
+
+#[cfg(not(unix))]
+fn open_spool(log: &Path) -> Result<File> {
+    if !std::fs::symlink_metadata(log)?.file_type().is_file() {
+        return Err("spool must be a regular file, not a symlink".into());
+    }
+    Ok(File::open(log)?)
+}
+
+/// Pin the opened file and verify a bounded digest of the committed boundary.
+/// Does not authenticate producers or detect changes outside the anchor window.
+#[cfg(unix)]
+fn check_boundary(tx: &rusqlite::Transaction<'_>, path: &str, file: &mut File, offset: i64)
+    -> Result<(String, Vec<u8>)> {
+    use rusqlite::OptionalExtension;
+    use sha2::{Digest, Sha256};
+    use std::os::unix::fs::MetadataExt;
+    let meta = file.metadata()?;
+    let key = format!("{}:{}", meta.dev(), meta.ino());
+    let owner: Option<String> = tx.query_row("SELECT path FROM spool_identity WHERE file_key=?1",
+        [&key], |r| r.get(0)).optional()?;
+    if owner.as_deref().is_some_and(|p| p != path) {
+        return Err("spool file renamed or inode reused; refuse replay under another path".into());
+    }
+    let saved: Option<(String, Vec<u8>)> = tx.query_row(
+        "SELECT file_key, anchor_digest FROM spool_identity WHERE path=?1", [path],
+        |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
+    let length = (offset as u64).min(ANCHOR as u64) as usize;
+    let mut anchor = vec![0; length];
+    match saved {
+        Some((old_key, digest)) => {
+            if old_key != key || digest.len() != 32 {
+                return Err("spool file identity changed; use a new segment name".into());
+            }
+            file.seek(SeekFrom::Start(offset as u64 - length as u64))?;
+            file.read_exact(&mut anchor)?;
+            if Sha256::digest(&anchor).as_slice() != digest.as_slice() {
+                return Err("committed spool boundary changed; preserve evidence and stop".into());
+            }
+        }
+        None if offset == 0 => {}
+        None => return Err("legacy nonzero spool cursor has no file identity; explicit rebuild required".into()),
+    }
+    Ok((key, anchor))
+}
+
+#[cfg(unix)]
+fn append_anchor(anchor: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.len() >= ANCHOR {
+        anchor.clear();
+        anchor.extend_from_slice(&bytes[bytes.len()-ANCHOR..]);
+    } else {
+        let excess = (anchor.len() + bytes.len()).saturating_sub(ANCHOR);
+        anchor.drain(..excess);
+        anchor.extend_from_slice(bytes);
+    }
+}
+
 fn ingest_on_connection(conn: &mut Connection, log: &Path, expected: uuid::Uuid) -> Result<()> {
     let path = log.to_str().ok_or("log path must be UTF-8")?;
     let tx = conn.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
@@ -91,11 +167,12 @@ fn ingest_on_connection(conn: &mut Connection, log: &Path, expected: uuid::Uuid)
     tx.execute("INSERT OR IGNORE INTO spool_cursor VALUES(?1, 0)", [path])?;
     let mut offset: i64 = tx.query_row("SELECT offset FROM spool_cursor WHERE path=?1", [path], |r| r.get(0))?;
     if offset < 0 { return Err("spool identity mismatch".into()); }
-    if !std::fs::symlink_metadata(log)?.file_type().is_file() { return Err("spool must be a regular file, not a symlink".into()); }
-    let mut file = File::open(log)?;
+    let mut file = open_spool(log)?;
     if !file.metadata()?.is_file() || file.metadata()?.len() < offset as u64 {
         return Err("spool truncated or not a regular file; rotation is unsupported in v0".into());
     }
+    #[cfg(unix)]
+    let (file_key, mut anchor) = check_boundary(&tx, path, &mut file, offset)?;
     file.seek(SeekFrom::Start(offset as u64))?;
     let mut reader = BufReader::new(file);
     for _ in 0..BATCH {
@@ -115,8 +192,18 @@ fn ingest_on_connection(conn: &mut Connection, log: &Path, expected: uuid::Uuid)
         };
         tx.execute("INSERT INTO telemetry(body) VALUES(?1)", [body.to_string()])?;
         offset = offset.checked_add(n as i64).ok_or("offset overflow")?;
+        #[cfg(unix)]
+        append_anchor(&mut anchor, &bytes);
     }
     tx.execute("UPDATE spool_cursor SET offset=?1 WHERE path=?2", params![offset,path])?;
+    #[cfg(unix)]
+    {
+        use sha2::{Digest, Sha256};
+        let digest = Sha256::digest(&anchor).to_vec();
+        tx.execute("INSERT INTO spool_identity(path,file_key,anchor_digest) VALUES(?1,?2,?3)
+            ON CONFLICT(path) DO UPDATE SET file_key=excluded.file_key, anchor_digest=excluded.anchor_digest",
+            params![path,file_key,digest])?;
+    }
     tx.commit()?;
     Ok(())
 }
@@ -359,6 +446,56 @@ mod tests {
         assert_eq!(negotiate(&b, new, old, 2).unwrap(), 0);
         assert!(negotiate(&b, old, old, 2).is_err());
         assert!(replay_bound(&b, old, 0, true, true).is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn spool_identity_refuses_replacement_and_rewrite() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let db = dir.path().join("events.sqlite");
+        std::fs::write(&path, "first\n").unwrap();
+        let id = initialize_spool(&db, &path).unwrap();
+        let before = replay(&db, 0).unwrap();
+        let old = dir.path().join("held-old");
+        std::fs::rename(&path, &old).unwrap();
+        assert!(ingest_spool_bound(&db, &old, id).is_err());
+        assert_eq!(replay(&db, 0).unwrap(), before);
+        std::fs::write(&path, "first\nsecond\n").unwrap();
+        assert!(ingest_spool_bound(&db, &path, id).is_err());
+        assert_eq!(replay(&db, 0).unwrap(), before);
+        std::fs::remove_file(&path).unwrap();
+        std::fs::rename(&old, &path).unwrap();
+        std::fs::write(&path, "other\nsecond\n").unwrap();
+        assert!(ingest_spool_bound(&db, &path, id).is_err());
+        assert_eq!(replay(&db, 0).unwrap(), before);
+        std::fs::write(&path, "first\nsecond\n").unwrap();
+        ingest_spool_bound(&db, &path, id).unwrap();
+        assert_eq!(replay(&db, 0).unwrap().len(), 2);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_nonzero_cursor_and_link_aliases_are_refused() {
+        use std::os::unix::fs::symlink;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("events.jsonl");
+        let db = dir.path().join("events.sqlite");
+        std::fs::write(&path, "first\n").unwrap();
+        let id = initialize_spool(&db, &path).unwrap();
+        let before = replay(&db, 0).unwrap();
+        let alias = dir.path().join("alias.jsonl");
+        symlink(&path, &alias).unwrap();
+        assert!(ingest_spool_bound(&db, &alias, id).is_err());
+        std::fs::remove_file(&alias).unwrap();
+        std::fs::hard_link(&path, &alias).unwrap();
+        assert!(ingest_spool_bound(&db, &path, id).is_err());
+        std::fs::remove_file(&alias).unwrap();
+        let conn = Connection::open(&db).unwrap();
+        conn.execute("DELETE FROM spool_identity", []).unwrap();
+        drop(conn);
+        assert!(ingest_spool_bound(&db, &path, id).is_err());
+        assert_eq!(replay(&db, 0).unwrap(), before);
     }
 
     #[test]
