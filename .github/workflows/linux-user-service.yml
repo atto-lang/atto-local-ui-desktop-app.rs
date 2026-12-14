@@ -1,0 +1,31 @@
+name: Linux user service package
+on:
+  push:
+    paths: ['packaging/systemd/**', 'tests/service_policy.py', '.github/workflows/linux-user-service.yml', 'src/capability.rs', 'src/bin/atto-locald.rs', 'cli/locald.toml']
+  pull_request:
+    paths: ['packaging/systemd/**', 'tests/service_policy.py', '.github/workflows/linux-user-service.yml', 'src/capability.rs', 'src/bin/atto-locald.rs', 'cli/locald.toml']
+permissions:
+  contents: read
+jobs:
+  unit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Static package policy
+        run: python3 tests/service_policy.py
+      - name: Check unit with real systemd parser and compiled daemon
+        run: |
+          set -euo pipefail
+          cargo build --bin atto-locald --no-default-features
+          # Isolated verifier home: do not overwrite the runner's installed binaries.
+          export HOME="$(mktemp -d)"
+          export XDG_RUNTIME_DIR="$(mktemp -d)"
+          install -d -m 700 "$HOME/.local/bin"
+          install -m 755 target/debug/atto-locald "$HOME/.local/bin/"
+          # Expand only the executable for verification, leaving directory specifiers intact.
+          sed "s|%h/.local/bin/atto-locald|$HOME/.local/bin/atto-locald|" packaging/systemd/atto-locald.service > "$HOME/atto-locald.service"
+          systemd-analyze --user verify --man=no --generators=no "$HOME/atto-locald.service"

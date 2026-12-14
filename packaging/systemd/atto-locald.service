@@ -1,0 +1,23 @@
+[Unit]
+Description=Atto local telemetry daemon
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Service]
+Type=exec
+RuntimeDirectory=atto-locald
+RuntimeDirectoryMode=0700
+RuntimeDirectoryPreserve=yes
+StateDirectory=atto-locald atto-locald/spool
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+UnsetEnvironment=ATTO_LOCALD_TOKEN ATTO_LOCALD_TOKEN_FILE ATTO_LOCALD_SOCKET ATTO_LOCALD_PRODUCER_SOCKET ATTO_LOCALD_PRODUCER_TOKEN
+ExecStart=%h/.local/bin/atto-locald --runtime-dir %t/atto-locald --log %S/atto-locald/spool --db %S/atto-locald/events.sqlite --token-file %S/atto-locald/subscriber.token
+Restart=on-failure
+RestartSec=2s
+KillSignal=SIGINT
+TimeoutStopSec=15s
+
+[Install]
+WantedBy=default.target
