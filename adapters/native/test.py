@@ -22,5 +22,18 @@ with tempfile.TemporaryDirectory() as d:
                 assert seal.stat().st_mode & 0o777 == 0o600
                 assert json.loads(seal.read_bytes())==dict(v=1,instance=f.stem,segment=f.name,bytes=str(len(raw)),sha256=hashlib.sha256(raw).hexdigest())
         print('PASS',mode)
+    # Exercise actual filesystem failure paths, without publishing a receipt.
+    for mode in ('renamed','linked','modified-size','directory-mode'):
+        with tempfile.TemporaryDirectory(dir=d) as case:
+            q=pathlib.Path(case)
+            subprocess.run([exe,case,mode],check=True,timeout=10)
+            files=list(q.iterdir())
+            assert len(files)==(2 if mode=='linked' else 1)
+            assert all(f.suffix in ('.jsonl','.displaced') for f in files)
+            if mode=='linked': assert files[0].stat().st_ino==files[1].stat().st_ino
+            if mode=='renamed': assert files[0].suffix=='.displaced'
+            if mode=='modified-size': assert b'extra\n' in files[0].read_bytes()
+            assert q.stat().st_mode & 0o777 == 0o700
+            print('PASS rejection',mode)
     os.chmod(d,0o755); before=set(p.iterdir()); subprocess.run([exe,d,'reject'],check=True,timeout=10); assert set(p.iterdir())==before
     print('PASS private directory rejection')

@@ -75,7 +75,7 @@ int atto_lifecycle_open(AttoLifecycle *p,const char *dir,const char *app,const c
     struct stat st;if(fstat(d,&st)||st.st_uid!=geteuid()||(st.st_mode&077)){close(d);return -1;}
     p->dirfd=d;
     char filename[44];snprintf(filename,sizeof filename,"%s.jsonl",p->instance);
-    p->fd=openat(d,filename,O_WRONLY|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
+    p->fd=openat(d,filename,O_WRONLY|O_APPEND|O_CREAT|O_EXCL|O_NOFOLLOW|O_CLOEXEC,0600);
     if(p->fd<0){atto_lifecycle_close(p);return -1;}
     p->digest=EVP_MD_CTX_new();
     if(p->digest&&EVP_DigestInit_ex(p->digest,EVP_sha256(),NULL)!=1)disable_seal(p);
