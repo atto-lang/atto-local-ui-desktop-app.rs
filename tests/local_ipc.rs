@@ -193,3 +193,25 @@ fn second_daemon_cannot_own_same_database_at_another_socket() {
     let mut client=v1_connect(&s2,&token,uuid::Uuid::nil(),0);
     assert_eq!(next_frame(&mut client)["type"],"replay_hello");
 }
+
+
+#[test]
+fn daemon_starts_before_first_producer() {
+    let dir=tempfile::Builder::new().prefix("atto-empty-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let spool=dir.path().join("spool");
+    fs::create_dir(&spool).unwrap();
+    let db=dir.path().join("events.sqlite");
+    let socket=dir.path().join("s.sock");
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    let _daemon=start_daemon(&spool,&db,&socket,&token);
+    let mut client=v1_connect(&socket,&token,uuid::Uuid::nil(),0);
+    let hello=next_frame(&mut client);
+    assert_eq!(hello["type"],"replay_hello");
+    let epoch=hello["incarnation"].as_str().unwrap();
+    let snapshot=next_frame(&mut client);
+    assert_eq!(snapshot["type"],"process_snapshot");
+    assert!(snapshot["rows"].as_array().unwrap().is_empty());
+    fs::write(spool.join("first.jsonl"),"invalid\n").unwrap();
+    assert_v1_rows(&mut client,epoch,&["1"]);
+}

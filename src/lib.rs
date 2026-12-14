@@ -2,6 +2,8 @@ pub mod config;
 pub mod endpoint;
 pub mod loss;
 pub mod process_registry;
+#[cfg(unix)]
+pub mod retirement;
 
 #[cfg(feature = "browser-preview")]
 mod browser;

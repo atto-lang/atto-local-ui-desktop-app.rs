@@ -30,9 +30,8 @@ async fn main() -> Result<()> {
     // Never overwrite a socket owned by another running process.
     let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
     // Initialize before accepting any replay clients.
-    telemetry::ingest_spool(&db, &log)?;
-    telemetry::reset_process_freshness(&db)?;
-    let incarnation = telemetry::incarnation(&db)?;
+    let incarnation = telemetry::initialize_spool(&db, &log)?;
+    telemetry::reset_process_freshness(&db, incarnation)?;
     let wake = Arc::new(Notify::new());
     let mut producer = start_producer(config.get("ATTO_LOCALD_PRODUCER_SOCKET"), &socket, &token, wake.clone())?;
     let token = Arc::new(token.into_bytes());
@@ -53,8 +52,8 @@ async fn main() -> Result<()> {
                 // write. Retain the lease until the blocking work exits.
                 #[cfg(unix)]
                 let _lease = blocking_lease;
-                telemetry::ingest_spool(&db,&log)?;
-                telemetry::reconcile_processes(&db,&mut after)?;
+                telemetry::ingest_spool_bound(&db,&log,incarnation)?;
+                telemetry::reconcile_processes(&db,&mut after,incarnation)?;
                 Ok::<_, Box<dyn std::error::Error + Send + Sync>>(after)
             }).await??;
             tokio::select! {
