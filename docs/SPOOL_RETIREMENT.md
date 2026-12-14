@@ -14,3 +14,7 @@ Bounded seal reference `node formal/producer_seal_model.mjs`: 30 reachable state
 ## Archive namespace crash reference
 
 `python3 formal/archive_crash_model.py` explores 15 states and 30 transitions, including crash between visible publication and directory sync, source unlink and its directory sync, and durable completion. Five mutants reject early intent, archive overwrite, early unlink, conflicting archive acceptance and early completion. It assumes a trusted cooperative seal, durable ingestion/intent transactions, matching archive bytes before publication, a single coordinator, and independently synchronized namespace updates. It models loss of all unsynced namespace changes, not physical storage, arbitrary partial persistence, multiple writers, or liveness. No production deletion, archival coordinator or permission is introduced.
+
+## Native C seal candidate
+
+The C host publisher now uses OpenSSL EVP for incremental SHA-256 of synchronized rows and an explicit `atto_lifecycle_exit_and_seal` operation. It retains the original directory descriptor and checks the named segment identity/size before closing, then synchronizes and publishes the same v1 receipt as Node/JVM. A collision fails closed. Local native tests cover normal/abrupt exit, seal digest, collisions, terminality and private directory rejection under GCC/Clang O0/O2 UBSan (20 scenarios). This is host-only and does not establish compiler-generated publisher parity, authentication, physical crash durability, or retirement authorization.
