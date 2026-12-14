@@ -58,7 +58,8 @@ fn initialize(db: &Path) -> Result<Connection> {
         read_incarnation(&tx)?;
         #[cfg(unix)]
         tx.execute_batch("CREATE TABLE IF NOT EXISTS spool_identity(
-            path TEXT PRIMARY KEY, file_key TEXT NOT NULL, anchor_digest BLOB NOT NULL);")?;
+            path TEXT PRIMARY KEY, file_key TEXT NOT NULL, anchor_digest BLOB NOT NULL);
+            CREATE UNIQUE INDEX IF NOT EXISTS spool_identity_unique_file ON spool_identity(file_key);")?;
         tx.commit()?;
     }
     conn.execute_batch("PRAGMA journal_mode=WAL;")?;
@@ -120,6 +121,11 @@ fn check_boundary(tx: &rusqlite::Transaction<'_>, path: &str, file: &mut File, o
     use std::os::unix::fs::MetadataExt;
     let meta = file.metadata()?;
     let key = format!("{}:{}", meta.dev(), meta.ino());
+    let owner: Option<String> = tx.query_row("SELECT path FROM spool_identity WHERE file_key=?1",
+        [&key], |r| r.get(0)).optional()?;
+    if owner.as_deref().is_some_and(|p| p != path) {
+        return Err("spool file renamed or inode reused; refuse replay under another path".into());
+    }
     let saved: Option<(String, Vec<u8>)> = tx.query_row(
         "SELECT file_key, anchor_digest FROM spool_identity WHERE path=?1", [path],
         |r| Ok((r.get(0)?, r.get(1)?))).optional()?;
@@ -453,6 +459,8 @@ mod tests {
         let before = replay(&db, 0).unwrap();
         let old = dir.path().join("held-old");
         std::fs::rename(&path, &old).unwrap();
+        assert!(ingest_spool_bound(&db, &old, id).is_err());
+        assert_eq!(replay(&db, 0).unwrap(), before);
         std::fs::write(&path, "first\nsecond\n").unwrap();
         assert!(ingest_spool_bound(&db, &path, id).is_err());
         assert_eq!(replay(&db, 0).unwrap(), before);
