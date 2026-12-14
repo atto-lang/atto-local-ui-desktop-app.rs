@@ -24,3 +24,6 @@ Bounded Unicode record model (`python3 formal/unicode_record_model.py`): 20,936 
 
 ## Integrated daemon regression gate
 After #9–#13, the full host/daemon workflow must rerun on daemon, library, CLI, Cargo and formal changes, not only publisher changes. The daemon fixture starts with an actually empty spool and exercises all 36 extended label/lifecycle cases through the real Unix listener and dedicated SQLite registry. It compares application and backend labels in every matching snapshot and durable row. No compiler-generated guest, Windows authorization, or service-startup claim. Current expanded gate pending exact-tree CI.
+
+## Shared host seal receipt oracle
+`python3 adapters/seal_matrix.py` executes the actual Node, JVM and GCC/Clang O0/O2 C publisher fixtures with one receipt/segment oracle. Twenty-four process cases cover legacy exit, abrupt exit, explicit seal and existing receipt collision. The oracle checks strict UTF-8 JSON without duplicate members, exact v1 fields and typed version, SHA-256, canonical byte count, path/instance, sequence, phases and file mode/link count. Each of six successful receipts exercises seven negative controls. Linux host-only; no compiler-generated application, archive authority, or physical persistence claim.
