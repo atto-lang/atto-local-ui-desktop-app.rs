@@ -36,7 +36,7 @@ jobs:
           export JAVA_HOME="$JAVA_HOME_21_X64"
           export PATH="$JAVA_HOME/bin:$PATH"
           javac -version
-          javac -Xlint:all -Werror Lifecycle.java LifecycleTest.java
+          javac -Xlint:all -Werror Labels.java Lifecycle.java LifecycleTest.java
           python3 test.py
       - name: Registry reference and three negative controls
         run: python3 formal/registry_model.py
@@ -45,6 +45,12 @@ jobs:
         run: python3 -m unittest -v test_frames
       - name: Finite frame partition model and negative controls
         run: python3 formal/frame_model.py
+      - name: Shared UTF-8 label and JSON oracle
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 adapters/label_matrix.py
       - name: Cross-host live, zombie and reaped identity matrix
         run: |
           set -euo pipefail
@@ -78,7 +84,7 @@ jobs:
           git log -1 --format='HOST_ONLY %H %T'
           git hash-object lifecycle.c lifecycle.h test.c test.py
           "$CC" --version
-          "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -"$OPT" lifecycle.c test.c -o /tmp/atto-lifecycle-pilot
+          "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -"$OPT" lifecycle.c labels.c test.c -o /tmp/atto-lifecycle-pilot
           python3 test.py /tmp/atto-lifecycle-pilot
 
   daemon-integration:

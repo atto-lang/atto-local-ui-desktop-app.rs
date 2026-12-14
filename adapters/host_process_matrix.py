@@ -115,13 +115,14 @@ def main():
         (work / 'MatrixMain.java').write_text(JAVA_MAIN)
         (work / 'matrix.mjs').write_text(NODE_MAIN)
         (work / 'process-lifecycle.mjs').write_bytes((ROOT / 'node/process-lifecycle.mjs').read_bytes())
-        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(work), str(ROOT/'java/Lifecycle.java'), str(work/'MatrixMain.java')], check=True)
+        (work / 'labels.mjs').write_bytes((ROOT / 'node/labels.mjs').read_bytes())
+        subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(work), str(ROOT/'java/Lifecycle.java'), str(ROOT/'java/Labels.java'), str(work/'MatrixMain.java')], check=True)
         for cmd, backend in [(['node', str(work/'matrix.mjs')], 'wasm'), (['java', '-cp', str(work), 'MatrixMain'], 'java')]:
             for abrupt in (False, True): run_case(cmd, backend, spool, abrupt, daemon)
         for cc in ('gcc', 'clang'):
             for opt in ('-O0', '-O2'):
                 exe = work / f'{cc}{opt}'
-                subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', opt, '-I', str(ROOT/'native'), str(ROOT/'native/lifecycle.c'), str(work/'matrix.c'), '-o', str(exe)], check=True)
+                subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', opt, '-I', str(ROOT/'native'), str(ROOT/'native/lifecycle.c'), str(ROOT/'native/labels.c'), str(work/'matrix.c'), '-o', str(exe)], check=True)
                 for abrupt in (False, True): run_case([str(exe)], 'llvm', spool, abrupt, daemon)
         print('PASS 12 real child lifecycle checks' + (' with compiled daemon IPC and SQLite' if daemon else ' (HOST_ONLY)'))
 

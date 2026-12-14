@@ -2,6 +2,7 @@
 import { openSync, closeSync, writeSync, fsyncSync, readFileSync, readlinkSync, lstatSync } from 'node:fs';
 import { join, isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
+import { validLabel } from './labels.mjs';
 
 export function processIdentity() {
   if (process.platform !== 'linux') throw Error('unsupported process identity platform');
@@ -19,8 +20,7 @@ export function openLifecycle({directory, app, backend}) {
   if (typeof directory !== 'string' || !isAbsolute(directory)) throw Error('absolute spool directory required');
   const meta = lstatSync(directory);
   if (!meta.isDirectory() || meta.uid !== process.geteuid?.() || (meta.mode & 0o077) !== 0) throw Error('private user-owned spool directory required');
-  const label = (s,n) => typeof s === 'string' && s.length > 0 && Buffer.byteLength(s) <= n && !/[\u0000-\u001f\u007f-\u009f]/u.test(s);
-  if (!label(app,256) || !label(backend,64)) throw Error('invalid process labels');
+  if (!validLabel(app,256) || !validLabel(backend,64)) throw Error('invalid process labels');
   const identity = processIdentity();
   const instance = randomUUID();
   const path = join(directory, `${instance}.jsonl`);
