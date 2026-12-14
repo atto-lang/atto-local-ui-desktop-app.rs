@@ -27,3 +27,9 @@ env = "ATTO_LOCALD_CHECKPOINT_DB"
 aliases = ["checkpoint-db"]
 type = "string"
 help = "Unix-only durable event capture database; exclusive with manual after/incarnation; no stdout replay"
+
+[flags.reconnect_attempts]
+env = "ATTO_LOCALD_RECONNECT_ATTEMPTS"
+aliases = ["reconnect-attempts"]
+type = "string"
+help = "Unix durable managed capture only: total additional transport retries (0..100)"

@@ -318,3 +318,57 @@ fn capture_client_restart_and_epoch_archive() {
     let mut third=spawn_capture(&s2);
     assert_ne!(wait_capture(&mut third,3,6),epoch);
 }
+
+
+#[test]
+fn durable_managed_capture_reconnects_after_daemon_generation_restart() {
+    let dir=tempfile::Builder::new().prefix("atto-reconnect-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let runtime=dir.path().join("run");
+    fs::create_dir(&runtime).unwrap();
+    fs::set_permissions(&runtime,fs::Permissions::from_mode(0o700)).unwrap();
+    let spool=dir.path().join("spool");
+    fs::create_dir(&spool).unwrap();
+    fs::set_permissions(&spool,fs::Permissions::from_mode(0o700)).unwrap();
+    let db=dir.path().join("events.sqlite");
+    let checkpoint=dir.path().join("capture.sqlite");
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    let spawn_daemon=|| Daemon(Command::new(env!("CARGO_BIN_EXE_atto-locald"))
+        .env("ATTO_LOCALD_LOG",&spool).env("ATTO_LOCALD_DB",&db)
+        .env("ATTO_LOCALD_RUNTIME_DIR",&runtime).env("ATTO_LOCALD_TOKEN",&token)
+        .env_remove("ATTO_LOCALD_SOCKET").env_remove("ATTO_LOCALD_PRODUCER_SOCKET")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap());
+    let mut listener=Daemon(Command::new(env!("CARGO_BIN_EXE_atto-local-listen"))
+        .env("ATTO_LOCALD_RUNTIME_DIR",&runtime).env("ATTO_LOCALD_TOKEN",&token)
+        .env("ATTO_LOCALD_CHECKPOINT_DB",&checkpoint).env("ATTO_LOCALD_RECONNECT_ATTEMPTS","25")
+        .env_remove("ATTO_LOCALD_SOCKET").env_remove("ATTO_LOCALD_AFTER").env_remove("ATTO_LOCALD_INCARNATION")
+        .stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit()).spawn().unwrap());
+    let wait=|child:&mut Daemon,after:i64|->String {
+        let deadline=Instant::now()+Duration::from_secs(20);
+        loop {
+            assert!(child.0.try_wait().unwrap().is_none(),"reconnect listener exited");
+            if let Ok(conn)=rusqlite::Connection::open_with_flags(&checkpoint,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY) {
+                conn.busy_timeout(Duration::from_millis(100)).unwrap();
+                if let Ok((epoch,cursor,count))=conn.query_row(
+                    "SELECT incarnation,after_id,(SELECT count(*) FROM capture_events) FROM capture_state WHERE singleton=1",[],
+                    |r|Ok((r.get::<_,String>(0)?,r.get::<_,i64>(1)?,r.get::<_,i64>(2)?))) {
+                    if cursor==after && count==after { return epoch; }
+                }
+            }
+            assert!(Instant::now()<deadline,"missing durable checkpoint");
+            thread::sleep(Duration::from_millis(25));
+        }
+    };
+    let daemon=spawn_daemon();
+    let segment=spool.join("one.jsonl");
+    fs::write(&segment,"invalid\n").unwrap();
+    fs::set_permissions(&segment,fs::Permissions::from_mode(0o600)).unwrap();
+    let epoch=wait(&mut listener,1);
+    drop(daemon);
+    thread::sleep(Duration::from_millis(250));
+    let _next=spawn_daemon();
+    let segment=spool.join("two.jsonl");
+    fs::write(&segment,"invalid\n").unwrap();
+    fs::set_permissions(&segment,fs::Permissions::from_mode(0o600)).unwrap();
+    assert_eq!(wait(&mut listener,2),epoch);
+}
