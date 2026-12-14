@@ -42,6 +42,8 @@ jobs:
         run: node formal/producer_seal_model.mjs
       - name: Archive crash reference and five negative controls
         run: python3 formal/archive_crash_model.py
+      - name: Archive lease and partial persistence model and five negative controls
+        run: node formal/archive_namespace_model.mjs
       - name: Registry reference and three negative controls
         run: python3 formal/registry_model.py
       - name: IPC test reader unit checks (not daemon evidence)
