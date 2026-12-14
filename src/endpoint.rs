@@ -61,6 +61,47 @@ pub fn require_same_user(stream: &interprocess::local_socket::tokio::Stream) -> 
     Ok(())
 }
 
+/// A cooperating Unix daemon owns a single writer lease per canonical database
+/// path. The persistent lock inode is never unlinked, including on shutdown.
+#[cfg(unix)]
+pub fn acquire_database_lease(db: &Path) -> io::Result<(std::path::PathBuf, std::fs::File)> {
+    use std::fs::{self, OpenOptions};
+    use std::os::{fd::AsRawFd, unix::fs::{MetadataExt, OpenOptionsExt}};
+    let name = db.file_name().ok_or_else(invalid)?;
+    if name.to_string_lossy().ends_with(".atto-locald.lock") { return Err(invalid()); }
+    let parent = db.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or_else(|| Path::new(".")).canonicalize()?;
+    let path = parent.join(name);
+    validate_parent(path.to_str().ok_or_else(invalid)?)?;
+    let uid = unsafe { libc::geteuid() };
+    match fs::symlink_metadata(&path) {
+        Ok(m) if !m.is_file() || m.uid() != uid || m.nlink() != 1 =>
+            return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unsafe telemetry database path")),
+        Ok(_) => {},
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {},
+        Err(e) => return Err(e),
+    }
+    let mut lock_name = name.to_os_string();
+    lock_name.push(".atto-locald.lock");
+    let lock_path = parent.join(lock_name);
+    let file = OpenOptions::new().read(true).write(true).create(true).mode(0o600)
+        .custom_flags(libc::O_NOFOLLOW | libc::O_CLOEXEC | libc::O_NONBLOCK)
+        .open(&lock_path)?;
+    let m = file.metadata()?;
+    if !m.is_file() || m.uid() != uid || m.nlink() != 1 || m.mode() & 0o077 != 0 || m.len() != 0 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "unsafe daemon lease file"));
+    }
+    // SAFETY: the descriptor is owned and remains live throughout this call;
+    // the OS releases the lock when the last owning descriptor is closed.
+    if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX | libc::LOCK_NB) } != 0 {
+        return Err(io::Error::last_os_error());
+    }
+    let current = fs::symlink_metadata(&lock_path)?;
+    if current.dev() != m.dev() || current.ino() != m.ino() || current.nlink() != 1 {
+        return Err(io::Error::new(io::ErrorKind::PermissionDenied, "daemon lease path changed"));
+    }
+    Ok((path, file))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -77,6 +118,27 @@ mod tests {
             assert!(validate_name(r"\\.\pipe\atto-test").is_ok());
             assert!(validate_name(r"\\.\pipe\a\b").is_err());
         }
+    }
+    #[cfg(unix)]
+    #[test]
+    fn writer_lease_is_exclusive_and_reusable_without_unlink() {
+        use std::os::unix::fs::{PermissionsExt, symlink};
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(dir.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        let db = dir.path().join("db.sqlite");
+        let (_, first) = acquire_database_lease(&db).unwrap();
+        assert!(acquire_database_lease(&db).is_err());
+        let lock = dir.path().join("db.sqlite.atto-locald.lock");
+        drop(first);
+        assert!(lock.is_file());
+        let (_, second) = acquire_database_lease(&db).unwrap();
+        drop(second);
+        let alias = dir.path().join("alias.sqlite");
+        symlink(&db, &alias).unwrap();
+        assert!(acquire_database_lease(&alias).is_err());
+        let other = dir.path().join("other.sqlite");
+        symlink(&lock, dir.path().join("other.sqlite.atto-locald.lock")).unwrap();
+        assert!(acquire_database_lease(&other).is_err());
     }
     #[cfg(unix)]
     #[test]

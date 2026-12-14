@@ -22,6 +22,10 @@ async fn main() -> Result<()> {
     if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) {
         return Err("ATTO_LOCALD_TOKEN must be 32 random hexadecimal characters".into());
     }
+    #[cfg(unix)]
+    let (db, lease) = atto_local_ui::endpoint::acquire_database_lease(&db)?;
+    #[cfg(unix)]
+    let lease = Arc::new(lease);
     // The operator must provision a private user-owned directory/pipe ACL.
     // Never overwrite a socket owned by another running process.
     let listener = ListenerOptions::new().name(socket.as_str().to_fs_name::<GenericFilePath>()?).create_tokio()?;
@@ -35,12 +39,20 @@ async fn main() -> Result<()> {
     let permits = Arc::new(Semaphore::new(8));
     let ingest_db = db.clone();
     let ingest_wake = wake.clone();
+    #[cfg(unix)]
+    let ingest_lease = lease.clone();
     let mut ingest = tokio::spawn(async move {
         let mut after = String::new();
         loop {
             let log = log.clone();
             let db = ingest_db.clone();
+            #[cfg(unix)]
+            let blocking_lease = ingest_lease.clone();
             after = tokio::task::spawn_blocking(move || {
+                // Aborting the async task does not cancel a running blocking
+                // write. Retain the lease until the blocking work exits.
+                #[cfg(unix)]
+                let _lease = blocking_lease;
                 telemetry::ingest_spool(&db,&log)?;
                 telemetry::reconcile_processes(&db,&mut after)?;
                 Ok::<_, Box<dyn std::error::Error + Send + Sync>>(after)
