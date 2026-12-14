@@ -1,5 +1,7 @@
 """Real Linux child lifecycle host checks, not daemon/Atto guest qualification."""
-import json, os, pathlib, select, subprocess, tempfile, time
+import argparse, json, os, pathlib, select, subprocess, tempfile, time
+from contextlib import ExitStack
+from daemon_snapshot import DaemonProbe
 
 ROOT = pathlib.Path(__file__).resolve().parent
 C_MAIN = r'''#include "lifecycle.h"
@@ -39,7 +41,7 @@ def observe(pid):
     return fields[0], int(fields[19])
 
 
-def run_case(cmd, backend, spool, abrupt):
+def run_case(cmd, backend, spool, abrupt, daemon=None):
     before = set(spool.iterdir())
     p = subprocess.Popen([*cmd, str(spool)], stdin=subprocess.PIPE, stdout=subprocess.PIPE)
     try:
@@ -56,6 +58,8 @@ def run_case(cmd, backend, spool, abrupt):
         assert birth['boot_id'] == pathlib.Path('/proc/sys/kernel/random/boot_id').read_text().strip()
         assert birth['pid_namespace'] == os.readlink(f'/proc/{p.pid}/ns/pid')
         assert observe(p.pid)[1] == birth['start_ticks'] and observe(p.pid)[0] != 'Z'
+        if daemon:
+            daemon.expect(row['instance'], p.pid, 'running_observed', False)
         if abrupt:
             p.kill()
         else:
@@ -69,6 +73,12 @@ def run_case(cmd, backend, spool, abrupt):
             zombie_ns = os.readlink(f'/proc/{p.pid}/ns/pid')
         except OSError as e:
             zombie_ns = f'unavailable:{e.errno}'
+        if daemon:
+            if zombie_ns == birth['pid_namespace']:
+                zombie_status = 'zombie_observed' if abrupt else 'exit_reported_still_present'
+            else:
+                zombie_status = 'unknown' if abrupt else 'exit_reported_unverified'
+            daemon.expect(row['instance'], p.pid, zombie_status, not abrupt)
         assert p.wait(timeout=5) == (-9 if abrupt else 0)
         rows = [json.loads(x) for x in path.read_text().splitlines()]
         assert [r['data']['phase'] for r in rows] == (['start'] if abrupt else ['start', 'heartbeat', 'exit'])
@@ -79,6 +89,10 @@ def run_case(cmd, backend, spool, abrupt):
             assert observe(p.pid)[1] != birth['start_ticks']
         except FileNotFoundError:
             pass
+        if daemon:
+            final_status = 'disappeared_without_exit' if abrupt else 'reported_exit_confirmed'
+            daemon.expect(row['instance'], p.pid, final_status, not abrupt)
+            daemon.verify_database(row['instance'], p.pid, not abrupt, final_status)
         print(f'PASS {backend} {"abrupt" if abrupt else "normal"}: live -> zombie -> reaped; zombie namespace {zombie_ns}')
     finally:
         if p.returncode is None:
@@ -89,21 +103,26 @@ def run_case(cmd, backend, spool, abrupt):
 
 def main():
     assert os.uname().sysname == 'Linux'
-    with tempfile.TemporaryDirectory(prefix='atto-host-matrix-') as temp:
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--daemon', help='explicit path to the compiled local daemon')
+    args = parser.parse_args()
+    with tempfile.TemporaryDirectory(prefix='atto-host-matrix-') as temp, ExitStack() as stack:
         work = pathlib.Path(temp)
         spool = work / 'spool'; spool.mkdir(mode=0o700)
+        daemon = DaemonProbe(args.daemon, work, spool) if args.daemon else None
+        if daemon: stack.callback(daemon.close)
         (work / 'matrix.c').write_text(C_MAIN)
         (work / 'MatrixMain.java').write_text(JAVA_MAIN)
         (work / 'matrix.mjs').write_text(NODE_MAIN)
         (work / 'process-lifecycle.mjs').write_bytes((ROOT / 'node/process-lifecycle.mjs').read_bytes())
         subprocess.run(['javac', '-Xlint:all', '-Werror', '-d', str(work), str(ROOT/'java/Lifecycle.java'), str(work/'MatrixMain.java')], check=True)
         for cmd, backend in [(['node', str(work/'matrix.mjs')], 'wasm'), (['java', '-cp', str(work), 'MatrixMain'], 'java')]:
-            for abrupt in (False, True): run_case(cmd, backend, spool, abrupt)
+            for abrupt in (False, True): run_case(cmd, backend, spool, abrupt, daemon)
         for cc in ('gcc', 'clang'):
             for opt in ('-O0', '-O2'):
                 exe = work / f'{cc}{opt}'
                 subprocess.run([cc, '-std=c11', '-Wall', '-Wextra', '-Werror', '-fsanitize=undefined', '-fno-sanitize-recover=all', opt, '-I', str(ROOT/'native'), str(ROOT/'native/lifecycle.c'), str(work/'matrix.c'), '-o', str(exe)], check=True)
-                for abrupt in (False, True): run_case([str(exe)], 'llvm', spool, abrupt)
-        print('PASS 12 real child lifecycle checks')
+                for abrupt in (False, True): run_case([str(exe)], 'llvm', spool, abrupt, daemon)
+        print('PASS 12 real child lifecycle checks' + (' with compiled daemon IPC and SQLite' if daemon else ' (HOST_ONLY)'))
 
 if __name__ == '__main__': main()

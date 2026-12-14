@@ -40,6 +40,9 @@ jobs:
           python3 test.py
       - name: Registry reference and three negative controls
         run: python3 formal/registry_model.py
+      - name: IPC test reader unit checks (not daemon evidence)
+        working-directory: adapters
+        run: python3 -m unittest -v test_frames
       - name: Cross-host live, zombie and reaped identity matrix
         run: |
           set -euo pipefail
@@ -75,3 +78,26 @@ jobs:
           "$CC" --version
           "$CC" -std=c11 -Wall -Wextra -Werror -fsanitize=undefined -fno-sanitize-recover=all -"$OPT" lifecycle.c test.c -o /tmp/atto-lifecycle-pilot
           python3 test.py /tmp/atto-lifecycle-pilot
+
+  daemon-integration:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Verify head and build actual daemon
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          git log -1 --format='DAEMON_INTEGRATION %H %T'
+          cargo build --bin atto-locald --no-default-features
+      - name: Actual daemon and host publisher lifecycle matrix
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 adapters/host_process_matrix.py --daemon target/debug/atto-locald
