@@ -1,0 +1,7 @@
+# Linux host lifecycle cross-producer evidence
+
+Run `python3 adapters/host_process_matrix.py` on Linux with Node, Java, GCC and Clang. This is an executable real-child test of the three existing publisher pilots, not a guest or daemon integration test.
+
+Local execution: 12/12 cases passed: Node and JVM normal/abrupt shutdown, native GCC/Clang x O0/O2 x normal/abrupt, with UBSan and no sanitizer recovery. Each case waits for startup publication, checks actual PID, kernel boot identity, PID namespace and birth ticks, then observes the unreaped child as a zombie using waitid(WNOWAIT) before reaping. It asserts that normal exit emits start/heartbeat/exit and SIGKILL of the test's own child leaves only start. No unrelated processes are touched. The test uses a private temporary spool, no TCP or external service. All four publisher source Git blob hashes and harness hash checked against locally executed bytes.
+
+Remaining gaps: actual compiler-generated guest applications, Rust daemon ingestion and reconciliation execution, Windows/macOS OS identity, authenticated producer registration and live notification, cross-backend label normalization, directory sync on Node/JVM and filesystem crash durability. Real PID recycling is not forced; the post-reap check rejects the previous birth identity if a process exists. Host observation does not authorize stopping processes. Keep the Rust/Qt exact-head lane separate.

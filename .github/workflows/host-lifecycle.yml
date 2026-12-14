@@ -40,6 +40,12 @@ jobs:
           python3 test.py
       - name: Registry reference and three negative controls
         run: python3 formal/registry_model.py
+      - name: Cross-host live, zombie and reaped identity matrix
+        run: |
+          set -euo pipefail
+          export JAVA_HOME="$JAVA_HOME_21_X64"
+          export PATH="$JAVA_HOME/bin:$PATH"
+          python3 adapters/host_process_matrix.py
 
   native:
     runs-on: ubuntu-24.04
