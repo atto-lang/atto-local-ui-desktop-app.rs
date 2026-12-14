@@ -160,3 +160,36 @@ fn v1_restart_resume_and_new_database_reset() {
     assert_ne!(new_epoch,epoch);
     assert_v1_rows(&mut client,new_epoch,&["1","2"]);
 }
+
+
+#[test]
+fn second_daemon_cannot_own_same_database_at_another_socket() {
+    let dir=tempfile::Builder::new().prefix("atto-lease-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let log=dir.path().join("events.jsonl");
+    let db=dir.path().join("events.sqlite");
+    fs::write(&log,"invalid\n").unwrap();
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    let s1=dir.path().join("s1.sock");
+    let s2=dir.path().join("s2.sock");
+    {
+        let _first=start_daemon(&log,&db,&s1,&token);
+        let mut client=v1_connect(&s1,&token,uuid::Uuid::nil(),0);
+        assert_eq!(next_frame(&mut client)["type"],"replay_hello");
+        let mut second=start_daemon(&log,&db,&s2,&token);
+        let deadline=Instant::now()+Duration::from_secs(10);
+        loop {
+            if let Some(status)=second.0.try_wait().unwrap() {
+                assert!(!status.success(),"second daemon unexpectedly succeeded");
+                break;
+            }
+            assert!(Instant::now()<deadline,"second daemon did not reject writer collision");
+            thread::sleep(Duration::from_millis(25));
+        }
+        assert!(!s2.exists(),"second daemon bound a socket before acquiring lease");
+    }
+    // The first daemon was killed by the fixture; the kernel must release its lease.
+    let _third=start_daemon(&log,&db,&s2,&token);
+    let mut client=v1_connect(&s2,&token,uuid::Uuid::nil(),0);
+    assert_eq!(next_frame(&mut client)["type"],"replay_hello");
+}
