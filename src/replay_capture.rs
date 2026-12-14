@@ -101,6 +101,19 @@ impl Capture {
         Ok(Self{conn,_lease:lease,requested,session:None})
     }
 
+    /// Start a new connection while retaining the same SQLite handle and lease.
+    /// Only a committed prefix may be requested, even after a partial frame.
+    pub fn prepare_connection(&mut self) -> Result<()> {
+        let durable=state(&self.conn)?;
+        let known=self.session.or(self.requested);
+        if durable!=known { return Err("capture state changed between connections".into()); }
+        self.requested=durable;
+        self.session=None;
+        Ok(())
+    }
+
+    pub fn connected(&self) -> bool { self.session.is_some() }
+
     pub fn resume(&self) -> (Uuid,u64) {
         self.requested.map(|s|(s.epoch,s.after as u64)).unwrap_or((Uuid::nil(),0))
     }
