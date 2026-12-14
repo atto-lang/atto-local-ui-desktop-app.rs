@@ -1,0 +1,35 @@
+name: Actual Linux user service restart
+on:
+  push:
+    paths: ['packaging/systemd/**','tests/service_live.py','.github/workflows/linux-service-live.yml','src/**','cli/**','Cargo.toml','Cargo.lock']
+  pull_request:
+    paths: ['packaging/systemd/**','tests/service_live.py','.github/workflows/linux-service-live.yml','src/**','cli/**','Cargo.toml','Cargo.lock']
+permissions:
+  contents: read
+jobs:
+  user-service:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Compile exact daemon
+        env:
+          EXPECTED_HEAD: ${{ github.event.pull_request.head.sha || github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$EXPECTED_HEAD"
+          cargo build --bin atto-locald --no-default-features
+      - name: Start real ephemeral runner user manager and verify service
+        run: |
+          set -euo pipefail
+          test "$RUNNER_ENVIRONMENT" = github-hosted
+          uid="$(id -u)"
+          test "$uid" != 0
+          sudo systemctl start "user@$uid.service"
+          export XDG_RUNTIME_DIR="/run/user/$uid"
+          export DBUS_SESSION_BUS_ADDRESS="unix:path=$XDG_RUNTIME_DIR/bus"
+          systemctl --user show --property=Version
+          python3 tests/service_live.py
