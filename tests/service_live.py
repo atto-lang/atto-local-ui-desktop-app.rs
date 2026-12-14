@@ -7,7 +7,6 @@ import os
 from pathlib import Path
 import secrets
 import shutil
-import signal
 import socket
 import sqlite3
 import struct
@@ -92,7 +91,7 @@ def main():
         def count():
             try:
                 with sqlite3.connect((state/"events.sqlite").as_uri()+"?mode=ro",uri=True,timeout=.1) as db:
-                    return db.execute("SELECT count(*) FROM events").fetchone()[0]
+                    return db.execute("SELECT count(*) FROM telemetry").fetchone()[0]
             except sqlite3.OperationalError:
                 return None
         until(lambda: True if count()==1 else None,"first event not committed")
