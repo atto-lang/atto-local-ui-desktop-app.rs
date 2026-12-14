@@ -27,3 +27,9 @@ env = "ATTO_LOCALD_RUNTIME_DIR"
 aliases = ["runtime-dir"]
 type = "string"
 help = "Private Unix runtime directory for generation discovery (exclusive with socket)"
+
+[flags.token_file]
+env = "ATTO_LOCALD_TOKEN_FILE"
+aliases = ["token-file"]
+type = "string"
+help = "Private Unix subscriber capability file, exclusive with ATTO_LOCALD_TOKEN"

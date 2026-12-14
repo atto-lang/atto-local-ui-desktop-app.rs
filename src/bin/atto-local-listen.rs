@@ -4,15 +4,14 @@ use std::io::Write;
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
-    let Some(config) = atto_local_ui::config::Config::load("atto-local-listen", include_str!("../../cli/listen.toml"), &["ATTO_LOCALD_SOCKET", "ATTO_LOCALD_AFTER", "ATTO_LOCALD_INCARNATION", "ATTO_LOCALD_RUNTIME_DIR", "ATTO_LOCALD_CHECKPOINT_DB", "ATTO_LOCALD_RECONNECT_ATTEMPTS"])? else { return Ok(()); };
+    let Some(config) = atto_local_ui::config::Config::load("atto-local-listen", include_str!("../../cli/listen.toml"), &["ATTO_LOCALD_SOCKET", "ATTO_LOCALD_AFTER", "ATTO_LOCALD_INCARNATION", "ATTO_LOCALD_RUNTIME_DIR", "ATTO_LOCALD_CHECKPOINT_DB", "ATTO_LOCALD_RECONNECT_ATTEMPTS", "ATTO_LOCALD_TOKEN_FILE"])? else { return Ok(()); };
     let runtime_dir = config.get("ATTO_LOCALD_RUNTIME_DIR");
     if runtime_dir.is_some() && config.get("ATTO_LOCALD_SOCKET").is_some() {
         return Err("runtime-dir is exclusive with explicit socket".into());
     }
     #[cfg(not(unix))]
     if runtime_dir.is_some() { return Err("generation discovery is Unix only".into()); }
-    let token = std::env::var("ATTO_LOCALD_TOKEN")?;
-    if token.len() != 32 || !token.bytes().all(|b| b.is_ascii_hexdigit()) { return Err("invalid token".into()); }
+    let token = atto_local_ui::capability::subscriber(config.get("ATTO_LOCALD_TOKEN_FILE"))?;
     let checkpoint_path=config.get("ATTO_LOCALD_CHECKPOINT_DB");
     let retries = config.get("ATTO_LOCALD_RECONNECT_ATTEMPTS")
         .unwrap_or_else(|| "0".into()).into_string().map_err(|_| "invalid reconnect attempts")?

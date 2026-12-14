@@ -33,3 +33,9 @@ env = "ATTO_LOCALD_RECONNECT_ATTEMPTS"
 aliases = ["reconnect-attempts"]
 type = "string"
 help = "Unix durable managed capture only: total additional transport retries (0..100)"
+
+[flags.token_file]
+env = "ATTO_LOCALD_TOKEN_FILE"
+aliases = ["token-file"]
+type = "string"
+help = "Private Unix subscriber capability file, exclusive with ATTO_LOCALD_TOKEN"

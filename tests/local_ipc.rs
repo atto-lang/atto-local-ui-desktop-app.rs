@@ -372,3 +372,58 @@ fn durable_managed_capture_reconnects_after_daemon_generation_restart() {
     fs::set_permissions(&segment,fs::Permissions::from_mode(0o600)).unwrap();
     assert_eq!(wait(&mut listener,2),epoch);
 }
+
+
+#[test]
+fn token_file_authenticates_both_binaries_and_rejects_conflicting_sources() {
+    use std::os::unix::fs::OpenOptionsExt;
+    let dir=tempfile::Builder::new().prefix("at-cap-").tempdir_in("/tmp").unwrap();
+    fs::set_permissions(dir.path(),fs::Permissions::from_mode(0o700)).unwrap();
+    let log=dir.path().join("events.jsonl");
+    let db=dir.path().join("events.sqlite");
+    let socket=dir.path().join("s.sock");
+    let checkpoint=dir.path().join("capture.sqlite");
+    let token_path=dir.path().join("token");
+    let token=uuid::Uuid::new_v4().simple().to_string();
+    writeln!(fs::OpenOptions::new().write(true).create_new(true).mode(0o600).open(&token_path).unwrap(),"{token}").unwrap();
+    fs::write(&log,"invalid\n").unwrap();
+    let command=|binary:&str| {
+        let mut c=Command::new(binary);
+        for (key,_) in std::env::vars_os() {
+            if key.to_string_lossy().starts_with("ATTO_LOCALD_"){c.env_remove(key);}
+        }
+        c.stdin(Stdio::null()).stdout(Stdio::null()).stderr(Stdio::inherit());
+        c
+    };
+    let daemon_command=|| {
+        let mut c=command(env!("CARGO_BIN_EXE_atto-locald"));
+        c.env("ATTO_LOCALD_LOG",&log).env("ATTO_LOCALD_DB",&db)
+            .env("ATTO_LOCALD_SOCKET",&socket).arg("--token-file").arg(&token_path);
+        c
+    };
+    let mut conflicting=Daemon(daemon_command().env("ATTO_LOCALD_TOKEN",&token).spawn().unwrap());
+    let deadline=Instant::now()+Duration::from_secs(5);
+    loop {
+        if let Some(status)=conflicting.0.try_wait().unwrap(){assert!(!status.success());break;}
+        assert!(Instant::now()<deadline,"conflicting capability sources accepted");
+        thread::sleep(Duration::from_millis(20));
+    }
+    assert!(!socket.exists());
+    assert!(!db.exists());
+    let _daemon=Daemon(daemon_command().spawn().unwrap());
+    drop(connect(&socket));
+    let mut listener=Daemon(command(env!("CARGO_BIN_EXE_atto-local-listen"))
+        .env("ATTO_LOCALD_SOCKET",&socket).env("ATTO_LOCALD_TOKEN_FILE",&token_path)
+        .env("ATTO_LOCALD_CHECKPOINT_DB",&checkpoint).spawn().unwrap());
+    let deadline=Instant::now()+Duration::from_secs(10);
+    loop {
+        assert!(listener.0.try_wait().unwrap().is_none(),"listener exited before capture");
+        if let Ok(conn)=rusqlite::Connection::open_with_flags(&checkpoint,rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY){
+            if let Ok((cursor,count))=conn.query_row("SELECT after_id,(SELECT count(*) FROM capture_events) FROM capture_state WHERE singleton=1",[],|r|Ok((r.get::<_,i64>(0)?,r.get::<_,i64>(1)?))){
+                if (cursor,count)==(1,1){break;}
+            }
+        }
+        assert!(Instant::now()<deadline,"token-file authentication did not capture event");
+        thread::sleep(Duration::from_millis(25));
+    }
+}
